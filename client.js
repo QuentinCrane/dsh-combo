@@ -33,6 +33,101 @@ window.__ModuleLoader__.load({
     const PIN_STORAGE_PREFIX = 'dsh-combo:pin:'
     const CUSTOM_STORAGE_KEY = 'dsh-combo:appearance'
     const PRESET_STORAGE_KEY = 'dsh-combo:preset'
+
+    let globalTranslate = null
+    const zhDict = {
+      'ui.thinking': '思考',
+      'ui.output': '输出',
+      'ui.tool': '工具',
+      'ui.subagent': '子智能体',
+      'ui.keepStreak': '保留连击',
+      'ui.streakKept': '连击已保留',
+      'ui.clickToPin': '点击保留跨轮次连击',
+      'ui.pinnedActive': '已锁定（跨轮次持续累加）',
+      'ui.tabs.basic': '基础设置',
+      'ui.tabs.visual': '视觉特效',
+      'ui.tabs.sound': '音效设置',
+      'ui.tabs.rules': '连击规则',
+      'ui.tabs.simulator': '模拟体验',
+      'ui.presets.particles': '晶莹粒子',
+      'ui.presets.fireworks': '绚烂烟花',
+      'ui.presets.slash': '光刃斩击',
+      'ui.presets.aura': '超赛气焰',
+      'ui.presets.glitch': '赛博故障',
+      'ui.themes.classic': '经典能量',
+      'ui.themes.cyberpunk': '赛博霓虹',
+      'ui.themes.sunset': '暮光烈阳',
+      'ui.themes.matrix': '极客矩阵',
+      'ui.themes.frost': '寒霜冰魄',
+      'ui.sounds.blip': '电子音',
+      'ui.sounds.keyboard': '机械键盘',
+      'ui.sounds.bubble': '气泡音',
+      'ui.sounds.arcade': '复古街机',
+      'ui.sounds.laser': '激光音',
+      'ui.sounds.melodic': '五度音阶',
+      'ui.modes.hybrid': '混合连击',
+      'ui.modes.tokens': '流式 Token',
+      'ui.modes.tools': '仅工具调用',
+      'ui.buttons.restoreDefaults': '恢复默认设置',
+      'ui.buttons.previewHud': '🚀 预览 HUD 连击',
+      'ui.buttons.audition': '试听',
+      'ui.buttons.test': '测试',
+      'ui.buttons.close': '关闭',
+      'ui.status.saved': '已保存到 profile 配置，立即生效',
+      'ui.status.error': '保存失败，已恢复当前配置',
+    }
+
+    const enDict = {
+      'ui.thinking': 'Thinking',
+      'ui.output': 'Output',
+      'ui.tool': 'Tool',
+      'ui.subagent': 'Subagent',
+      'ui.keepStreak': 'Keep streak',
+      'ui.streakKept': 'Streak kept',
+      'ui.clickToPin': 'Click to pin combo across turns',
+      'ui.pinnedActive': 'Pinned (persists across turns)',
+      'ui.tabs.basic': 'General',
+      'ui.tabs.visual': 'Visuals',
+      'ui.tabs.sound': 'Audio',
+      'ui.tabs.rules': 'Combo Rules',
+      'ui.tabs.simulator': 'Simulator',
+      'ui.presets.particles': 'Crystal Particles',
+      'ui.presets.fireworks': 'Vibrant Fireworks',
+      'ui.presets.slash': 'Blade Slash',
+      'ui.presets.aura': 'Super Saiyan Aura',
+      'ui.presets.glitch': 'Cyber Glitch',
+      'ui.themes.classic': 'Classic Energy',
+      'ui.themes.cyberpunk': 'Cyber Neon',
+      'ui.themes.sunset': 'Sunset Flare',
+      'ui.themes.matrix': 'Matrix Code',
+      'ui.themes.frost': 'Frost Crystal',
+      'ui.sounds.blip': 'Synthesizer Blip',
+      'ui.sounds.keyboard': 'Mechanical Switch',
+      'ui.sounds.bubble': 'Bouncy Bubble',
+      'ui.sounds.arcade': 'Retro Arcade',
+      'ui.sounds.laser': 'Energy Laser',
+      'ui.sounds.melodic': 'Melodic Scale',
+      'ui.modes.hybrid': 'Hybrid Mode',
+      'ui.modes.tokens': 'Streaming Tokens',
+      'ui.modes.tools': 'Tool Calls Only',
+      'ui.buttons.restoreDefaults': 'Restore Defaults',
+      'ui.buttons.previewHud': '🚀 Preview HUD Combo',
+      'ui.buttons.audition': 'Audition',
+      'ui.buttons.test': 'Test',
+      'ui.buttons.close': 'Close',
+      'ui.status.saved': 'Saved to profile config, live immediately',
+      'ui.status.error': 'Save failed, reloaded current values',
+    }
+
+    function t(key, fallback) {
+      if (typeof globalTranslate === 'function') {
+        try {
+          const res = globalTranslate(key)
+          if (res && res !== key) return res
+        } catch {}
+      }
+      return zhDict[key] ?? fallback ?? key
+    }
     const PRESETS = {
       particles: '晶莹粒子',
       fireworks: '绚烂烟花',
@@ -1624,10 +1719,10 @@ window.__ModuleLoader__.load({
             key: 'pin',
             type: 'button',
             'data-dsh-combo-pin': pin.active ? 'on' : 'off',
-            'aria-label': pin.active ? '\u53D6\u6D88\u4FDD\u6301\u8FDE\u51FB' : '\u4FDD\u6301\u8FDE\u51FB\uFF08\u8DE8\u8F6E\u7D2F\u8BA1\uFF09',
+            'aria-label': pin.active ? t('ui.streakKept', '连击已保留') : t('ui.keepStreak', '保留连击'),
             title: pin.active
-              ? '\u53D6\u6D88\u4FDD\u6301\u5E76\u6E05\u96F6'
-              : '\u4FDD\u6301\u8FDE\u51FB\uFF1A\u672C\u8F6E\u7ED3\u675F\u540E\u7EE7\u7EED\u7D2F\u8BA1',
+              ? t('ui.pinnedActive', '已锁定（跨轮次持续累加）')
+              : t('ui.clickToPin', '点击保留跨轮次连击'),
             'aria-pressed': pin.active,
             onClick: togglePin,
             style: pinStyle,
@@ -1661,7 +1756,7 @@ window.__ModuleLoader__.load({
               color: tier.accent, border: 'none', borderRadius: '3px',
               fontSize: '10px', padding: '2px', maxWidth: '70px',
             },
-          }, Object.entries(PRESETS).map(([value, label]) => h('option', { key: value, value }, label))),
+          }, Object.entries(PRESETS).map(([value, label]) => h('option', { key: value, value }, t('ui.presets.' + value, label)))),
           h(AppearanceSettings, { config, customize, onReset: resetAppearance, onPreview: previewEffect, onPreviewSound: previewSound, right: side.right, top: side.top }),
         ),
         recap !== null && h('div', {
@@ -4251,6 +4346,15 @@ const POP_TABS = [
             key: SETTINGS_NS,
             inject: () => ({ form }),
           }, ComboSettingsPage))))
+        })
+
+        // Route visible UI text through the Client locale service.
+        ctx.inject(['locale'], (localeCtx) => {
+          try {
+            localeCtx.locale.register('dsh-combo', 'zh', zhDict)
+            localeCtx.locale.register('dsh-combo', 'en', enDict)
+            globalTranslate = localeCtx.locale.bind('dsh-combo')
+          } catch {}
         })
       },
     }

@@ -2,5 +2,60 @@
   "meta": {
     "title": "Combo HUD",
     "description": "PowerMode-style combo counter for streaming tokens and tool calls, with 5 effect presets, 5 color palettes, 6 synthesized sound themes and a live simulator on its settings page."
+  },
+  "ui": {
+    "thinking": "Thinking",
+    "output": "Output",
+    "tool": "Tool",
+    "subagent": "Subagent",
+    "keepStreak": "Keep streak",
+    "streakKept": "Streak kept",
+    "clickToPin": "Click to pin combo across turns",
+    "pinnedActive": "Pinned (persists across turns)",
+    "tabs": {
+      "basic": "General",
+      "visual": "Visuals",
+      "sound": "Audio",
+      "rules": "Combo Rules",
+      "simulator": "Simulator"
+    },
+    "presets": {
+      "particles": "Crystal Particles",
+      "fireworks": "Vibrant Fireworks",
+      "slash": "Blade Slash",
+      "aura": "Super Saiyan Aura",
+      "glitch": "Cyber Glitch"
+    },
+    "themes": {
+      "classic": "Classic Energy",
+      "cyberpunk": "Cyber Neon",
+      "sunset": "Sunset Flare",
+      "matrix": "Matrix Code",
+      "frost": "Frost Crystal"
+    },
+    "sounds": {
+      "blip": "Synthesizer Blip",
+      "keyboard": "Mechanical Switch",
+      "bubble": "Bouncy Bubble",
+      "arcade": "Retro Arcade",
+      "laser": "Energy Laser",
+      "melodic": "Melodic Scale"
+    },
+    "modes": {
+      "hybrid": "Hybrid Mode",
+      "tokens": "Streaming Tokens",
+      "tools": "Tool Calls Only"
+    },
+    "buttons": {
+      "restoreDefaults": "Restore Defaults",
+      "previewHud": "Preview HUD Combo",
+      "audition": "Audition",
+      "test": "Test",
+      "close": "Close"
+    },
+    "status": {
+      "saved": "Saved to profile config, live immediately",
+      "error": "Save failed, reloaded current values"
+    }
   }
 }

@@ -2,5 +2,60 @@
   "meta": {
     "title": "连击 HUD",
     "description": "为流式 Token 与工具调用带来 PowerMode 风格的连击反馈：5 种特效预设、5 套调色板、6 款合成音效，设置页内置实时模拟器。"
+  },
+  "ui": {
+    "thinking": "思考",
+    "output": "输出",
+    "tool": "工具",
+    "subagent": "子智能体",
+    "keepStreak": "保留连击",
+    "streakKept": "连击已保留",
+    "clickToPin": "点击保留跨轮次连击",
+    "pinnedActive": "已锁定（跨轮次持续累加）",
+    "tabs": {
+      "basic": "基础设置",
+      "visual": "视觉特效",
+      "sound": "音效设置",
+      "rules": "连击规则",
+      "simulator": "模拟体验"
+    },
+    "presets": {
+      "particles": "晶莹粒子",
+      "fireworks": "绚烂烟花",
+      "slash": "光刃斩击",
+      "aura": "超赛气焰",
+      "glitch": "赛博故障"
+    },
+    "themes": {
+      "classic": "经典能量",
+      "cyberpunk": "赛博霓虹",
+      "sunset": "暮光烈阳",
+      "matrix": "极客矩阵",
+      "frost": "寒霜冰魄"
+    },
+    "sounds": {
+      "blip": "电子音",
+      "keyboard": "机械键盘",
+      "bubble": "气泡音",
+      "arcade": "复古街机",
+      "laser": "激光音",
+      "melodic": "五度音阶"
+    },
+    "modes": {
+      "hybrid": "混合连击",
+      "tokens": "流式 Token",
+      "tools": "仅工具调用"
+    },
+    "buttons": {
+      "restoreDefaults": "恢复默认设置",
+      "previewHud": "预览 HUD 连击",
+      "audition": "试听",
+      "test": "测试",
+      "close": "关闭"
+    },
+    "status": {
+      "saved": "已保存到 profile 配置，立即生效",
+      "error": "保存失败，已恢复当前配置"
+    }
   }
 }

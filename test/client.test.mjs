@@ -361,6 +361,7 @@ test('package.json declares the packages that provide those services', () => {
     '@deepseek-ai/dsh-api-session-controller',
     '@deepseek-ai/dsh-client-ui-session',
     '@deepseek-ai/dsh-client-ui-settings',
+    '@deepseek-ai/dsh-client-locale',
   ])
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.dsh.client.immediately, undefined,
@@ -1815,4 +1816,36 @@ test('subagent retain reference is safely released if parent resets before retai
   })
   mounted.update()
   assert.equal(hud(mounted), undefined, 'events after cancelled retain must not attach')
+})
+
+test('client binds to ctx.locale and localizes UI when locale service is present', () => {
+  let boundNamespace = null
+  const registeredDicts = {}
+  const mockLocale = {
+    register: (ns, lang, dict) => {
+      registeredDicts[`${ns}:${lang}`] = dict
+    },
+    bind: (ns) => {
+      boundNamespace = ns
+      return (key) => (registeredDicts[`${ns}:en`]?.[key] ?? key)
+    },
+  }
+
+  const { module } = mountCombo()
+  module.apply({
+    sessions: {},
+    uiSession: { adapter: { current: null } },
+    slots: { inject: () => {}, register: () => {} },
+    inject: (services, callback) => {
+      if (services.includes('locale')) {
+        callback({ locale: mockLocale })
+      }
+    },
+  })
+
+  assert.equal(boundNamespace, 'dsh-combo')
+  assert.ok(registeredDicts['dsh-combo:zh'], 'must register Chinese dictionary')
+  assert.ok(registeredDicts['dsh-combo:en'], 'must register English dictionary')
+  assert.equal(registeredDicts['dsh-combo:en']['ui.thinking'], 'Thinking')
+  assert.equal(registeredDicts['dsh-combo:zh']['ui.thinking'], '思考')
 })
