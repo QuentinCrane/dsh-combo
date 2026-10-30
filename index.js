@@ -28,81 +28,36 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import {
+  CONFIG_DEFAULTS,
+  POSITIONS,
+  ANIMATIONS,
+  PRESETS,
+  COLOR_THEMES,
+  SOUND_THEMES,
+  COMBO_MODES,
+} from './src/presets.js'
+import {
+  publicConfig,
+  foldCombo,
+  toComboView,
+  ComboStateSchema,
+  ComboViewSchema,
+} from './src/state.js'
+
+export {
+  CONFIG_DEFAULTS,
+  publicConfig,
+  foldCombo,
+  toComboView,
+  ComboStateSchema,
+  ComboViewSchema,
+}
 
 const PLUGIN_ID = 'dsh-combo'
 const PROJECTION_KEY = 'dshCombo'
 const CONFIG_ROUTE = '/dsh-combo/config'
 const CONFIG_REVISION = 7
-
-/** Positions accepted by both halves; the Client maps them onto CSS edges. */
-const POSITIONS = ['top-right', 'top-left', 'bottom-right', 'bottom-left']
-/** Animation intensities; `off` keeps the counter but drops every motion. */
-const ANIMATIONS = ['off', 'normal', 'strong']
-const PRESETS = ['particles', 'fireworks', 'slash', 'aura', 'glitch']
-const LEGACY_PRESETS = {
-  flames: 'aura',
-  rift: 'slash',
-  electric: 'slash',
-  supernova: 'fireworks',
-  aurora: 'aura',
-  cyber: 'glitch',
-  ripple: 'fireworks',
-  comic: 'slash',
-}
-const COLOR_THEMES = ['classic', 'cyberpunk', 'sunset', 'matrix', 'frost']
-const SOUND_THEMES = ['blip', 'keyboard', 'bubble', 'arcade', 'laser', 'melodic']
-const COMBO_MODES = ['hybrid', 'tokens', 'tools']
-
-/** Upper bounds for the numeric knobs, so a typo cannot schedule a day-long timer. */
-const MAX_EXPIRE_MS = 600000
-const MAX_PIN_PROMPT_MS = 60000
-const MAX_SOUND_FROM = 1000
-
-/**
- * Row-config defaults. These are the values the Client falls back to when the
- * config route is unreachable, so keep them in step with `client.js`.
- */
-export const CONFIG_DEFAULTS = {
-  enabled: true,
-  includeSubagents: true,
-  comboMode: 'hybrid',
-  tokensPerCombo: 1,
-  showToolName: true,
-  animation: 'normal',
-  particles: true,
-  preset: 'particles',
-  colorTheme: 'classic',
-  timerMs: 10000,
-  powerThreshold: 0,
-  effectFrequency: 1,
-  shake: true,
-  shakeIntensity: 3,
-  scale: 1,
-  offsetX: 18,
-  offsetY: 10,
-  barHeight: 7,
-  particleCount: 0,
-  particleSize: 4,
-  particleSpread: 1,
-  effectDurationMs: 820,
-  glow: 1,
-  accentColor: '',
-  numberColor: '',
-  showGain: true,
-  showTimer: true,
-  position: 'top-right',
-  excludeTools: [],
-  expireMs: 0,
-  sound: false,
-  soundTheme: 'blip',
-  soundVolume: 0.35,
-  soundFrom: 10,
-  pinPromptMs: 5000,
-  screenVignette: false,
-  recapCard: false,
-  showMilestones: false,
-  showCrit: false,
-}
 
 /**
  * Row-config schema.
@@ -165,209 +120,6 @@ export const Config = z.object({
   showMilestones: boolField(CONFIG_DEFAULTS.showMilestones, 'Show milestone notifications (50x, 100x, etc.)'),
   showCrit: boolField(CONFIG_DEFAULTS.showCrit, 'Enable critical hit visual and auditory flourishes'),
 })
-
-/**
- * Unwrap one volatile field.
- *
- * A field declared `.volatile()` parses into a stable reference read with
- * `.get()`; a field left at its default stays ordinary data. Both shapes reach
- * the same clamp.
- *
- * @param value - raw config member, possibly a volatile reference.
- * @returns the value the reference holds, or the value itself.
- */
-function plain(value) {
-  return value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
-}
-
-/**
- * Clamp one numeric knob.
- *
- * Accepts a YAML number or a numeric string (YAML quoting is a common slip) and
- * rejects booleans, `null` and `''`, which `Number()` would otherwise fold into
- * 0/1 and silently turn a switch into a duration.
- *
- * @param value - raw config member.
- * @param fallback - default used when the value is unusable.
- * @param min - inclusive lower bound.
- * @param max - inclusive upper bound.
- * @returns a finite number inside `[min, max]`.
- */
-function clampNumber(value, fallback, min, max) {
-  const usable = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
-  if (!usable) return fallback
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) return fallback
-  return Math.min(Math.max(parsed, min), max)
-}
-
-/**
- * Clamp one raw row config into the public shape.
- *
- * The harness config is user-authored YAML, so every field is treated as
- * untrusted input: unknown enum members fall back to the default and a
- * non-array `excludeTools` is ignored rather than fatal.
- *
- * @param cfg - raw `ctx.config` (or any partial object).
- * @returns the Client-facing configuration.
- */
-export function publicConfig(cfg) {
-  const source = plain(cfg)
-  // Volatile fields arrive as references; the clamp below wants plain values.
-  const raw = {}
-  if (source !== null && typeof source === 'object') {
-    for (const [key, value] of Object.entries(source)) raw[key] = plain(value)
-  }
-  return {
-    enabled: raw.enabled !== false && raw.enabled !== 'false',
-    includeSubagents: raw.includeSubagents !== false && raw.includeSubagents !== 'false',
-    comboMode: COMBO_MODES.includes(raw.comboMode) ? raw.comboMode : CONFIG_DEFAULTS.comboMode,
-    tokensPerCombo: Math.round(clampNumber(raw.tokensPerCombo, CONFIG_DEFAULTS.tokensPerCombo, 1, 100)),
-    showToolName: raw.showToolName !== false && raw.showToolName !== 'false',
-    animation: ANIMATIONS.includes(raw.animation) ? raw.animation : CONFIG_DEFAULTS.animation,
-    particles: raw.particles !== false && raw.particles !== 'false',
-    preset: PRESETS.includes(raw.preset) ? raw.preset : (LEGACY_PRESETS[raw.preset] ?? CONFIG_DEFAULTS.preset),
-    colorTheme: COLOR_THEMES.includes(raw.colorTheme) ? raw.colorTheme : CONFIG_DEFAULTS.colorTheme,
-    powerThreshold: Math.round(clampNumber(raw.powerThreshold, CONFIG_DEFAULTS.powerThreshold, 0, 1000)),
-    effectFrequency: Math.round(clampNumber(raw.effectFrequency, CONFIG_DEFAULTS.effectFrequency, 1, 20)),
-    shake: raw.shake !== false && raw.shake !== 'false',
-    shakeIntensity: clampNumber(raw.shakeIntensity, CONFIG_DEFAULTS.shakeIntensity, 0, 12),
-    timerMs: clampNumber(raw.timerMs, CONFIG_DEFAULTS.timerMs, 1000, 60000),
-    scale: clampNumber(raw.scale, CONFIG_DEFAULTS.scale, 0.5, 2),
-    offsetX: clampNumber(raw.offsetX, CONFIG_DEFAULTS.offsetX, 0, 240),
-    offsetY: clampNumber(raw.offsetY, CONFIG_DEFAULTS.offsetY, 0, 240),
-    barHeight: clampNumber(raw.barHeight, CONFIG_DEFAULTS.barHeight, 2, 16),
-    particleCount: clampNumber(raw.particleCount, CONFIG_DEFAULTS.particleCount, 0, 80),
-    particleSize: clampNumber(raw.particleSize, CONFIG_DEFAULTS.particleSize, 1, 12),
-    particleSpread: clampNumber(raw.particleSpread, CONFIG_DEFAULTS.particleSpread, 0.25, 2),
-    effectDurationMs: clampNumber(raw.effectDurationMs, CONFIG_DEFAULTS.effectDurationMs, 200, 2500),
-    glow: clampNumber(raw.glow, CONFIG_DEFAULTS.glow, 0, 2),
-    accentColor: /^#[0-9a-f]{6}$/i.test(raw.accentColor) ? raw.accentColor : '',
-    numberColor: /^#[0-9a-f]{6}$/i.test(raw.numberColor) ? raw.numberColor : '',
-    showGain: raw.showGain !== false && raw.showGain !== 'false',
-    showTimer: raw.showTimer !== false && raw.showTimer !== 'false',
-    position: POSITIONS.includes(raw.position) ? raw.position : CONFIG_DEFAULTS.position,
-    excludeTools: Array.isArray(raw.excludeTools) ? raw.excludeTools.slice() : [],
-    // 0 disables the idle break, which keeps the default semantics turn-based.
-    expireMs: clampNumber(raw.expireMs, CONFIG_DEFAULTS.expireMs, 0, MAX_EXPIRE_MS),
-    sound: raw.sound === true || raw.sound === 'true',
-    soundTheme: SOUND_THEMES.includes(raw.soundTheme) ? raw.soundTheme : CONFIG_DEFAULTS.soundTheme,
-    soundVolume: clampNumber(raw.soundVolume, CONFIG_DEFAULTS.soundVolume, 0, 1),
-    soundFrom: clampNumber(raw.soundFrom, CONFIG_DEFAULTS.soundFrom, 0, MAX_SOUND_FROM),
-    pinPromptMs: clampNumber(raw.pinPromptMs, CONFIG_DEFAULTS.pinPromptMs, 0, MAX_PIN_PROMPT_MS),
-    screenVignette: raw.screenVignette === true || raw.screenVignette === 'true',
-    recapCard: raw.recapCard === true || raw.recapCard === 'true',
-    showMilestones: raw.showMilestones === true || raw.showMilestones === 'true',
-    showCrit: raw.showCrit === true || raw.showCrit === 'true',
-  }
-}
-
-const NO_EXCLUSIONS = new Set()
-
-/**
- * Fold one committed session event into the combo state.
- *
- * Pure and synchronous, and it returns the SAME reference for events that do
- * not concern the combo, so the projection framework's change gate skips all
- * downstream work (this unit is driven eagerly on every committed event).
- *
- * @param state - current combo state: `{ combo, tool, lastCallAt, updatedAt }`.
- * @param event - one committed session event.
- * @param options - `{ excluded, expireMs }`; `excluded` is a set of lower-cased
- *   tool names that must not count, `expireMs` is the optional idle break.
- * @returns the next state, or the same reference when nothing changed.
- */
-export function foldCombo(state, event, options = {}) {
-  const excluded = options.excluded ?? NO_EXCLUSIONS
-  const expireMs = Number.isFinite(options.expireMs) ? options.expireMs : 0
-
-  if (event === null || typeof event !== 'object') return state
-  const thought = event.type === 'assistant/message'
-  if (thought || event.type === 'tool/call') {
-    // Count one settled model round, including providers without exposed reasoning.
-    // Stream deltas, failed attempts, interrupted prefixes and history rewrites
-    // never earn a combo. One turn/step identity prevents repeated settlement.
-    const data = event.data
-    const thoughtKey = thought && Number.isInteger(data?.turn) && Number.isInteger(data?.step)
-      ? `${data.turn}:${data.step}` : null
-    if (thought && (thoughtKey === null || data.interrupted === true ||
-      (event.surfaceOp !== undefined && event.surfaceOp !== 'append') ||
-      state.lastThought === thoughtKey)) return state
-    const name = thought ? '思考' : typeof data?.name === 'string' ? data.name : ''
-    if (!thought && excluded.has(name.toLowerCase())) return state
-    const at = typeof event.time === 'number' ? event.time : state.lastCallAt
-    // An opted-in idle break restarts the run, exactly as a turn boundary would:
-    // the call that arrives after the gap is the first one of a fresh combo.
-    const stale = expireMs > 0 && state.combo > 0 && at - state.lastCallAt > expireMs
-    return {
-      ...state,
-      ...(thought ? { lastThought: thoughtKey } : {}),
-      combo: stale ? 1 : state.combo + 1,
-      // The label names the latest counted activity, either thinking or a tool.
-      tool: name,
-      lastCallAt: at,
-      updatedAt: state.updatedAt + 1,
-    }
-  }
-  if (event !== null && typeof event === 'object' && (event.type === 'turn/start' || event.type === 'turn/end')) {
-    // A replaced (replayed/rewritten) turn boundary is not a fresh turn.
-    if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') return state
-    if (state.combo === 0 && state.tool === '') return state
-    return { ...state, combo: 0, tool: '', lastThought: null, lastCallAt: state.lastCallAt, updatedAt: state.updatedAt + 1 }
-  }
-  return state
-}
-
-/** Shape of one session's wire view, applied in `apply`. */
-export function toComboView(state) {
-  return { combo: state.combo, tool: state.tool, changedAt: state.lastCallAt }
-}
-
-/**
- * State schema validator for persistent checkpointing / restore.
- * Complies with ProjectionDefinition requirements.
- */
-export const ComboStateSchema = {
-  parse(value) {
-    const raw = value !== null && typeof value === 'object' ? value : {}
-    const combo = Number(raw.combo)
-    const lastCallAt = Number(raw.lastCallAt)
-    const updatedAt = Number(raw.updatedAt)
-    return {
-      combo: Number.isFinite(combo) ? combo : 0,
-      tool: typeof raw.tool === 'string' ? raw.tool : '',
-      lastThought: typeof raw.lastThought === 'string' ? raw.lastThought : null,
-      lastCallAt: Number.isFinite(lastCallAt) ? lastCallAt : 0,
-      updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
-    }
-  },
-}
-
-/**
- * The wire view's validator.
- *
- * The projection carrier calls `viewSchema.parse()` on every published value,
- * so a unit that declares a wire view must supply one. The interface is the
- * only thing that matters here (`{ parse(value) }`); a hand-written validator
- * keeps this plugin dependency-free while still guaranteeing the Client never
- * receives a non-number combo or a non-string tool name.
- */
-export const ComboViewSchema = {
-  /**
-   * @param value - whatever `toComboView` produced.
-   * @returns a normalized view value.
-   */
-  parse(value) {
-    const raw = value !== null && typeof value === 'object' ? value : {}
-    const combo = Number(raw.combo)
-    const changedAt = Number(raw.changedAt)
-    return {
-      combo: Number.isFinite(combo) ? combo : 0,
-      tool: typeof raw.tool === 'string' ? raw.tool : '',
-      changedAt: Number.isFinite(changedAt) ? changedAt : 0,
-    }
-  },
-}
 
 export const name = PLUGIN_ID
 

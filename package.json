@@ -25,13 +25,15 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./src/*": "./src/*"
   },
   "files": [
     "index.js",
     "index.d.ts",
     "client.js",
     "client.d.ts",
+    "src",
     "cordis.patch.yml",
     "icon.svg",
     "locale/*.json",
@@ -42,7 +44,7 @@
     "docs"
   ],
   "scripts": {
-    "test": "node --import ./test/register.mjs --test test/host.test.mjs test/client.test.mjs"
+    "test": "node --import ./test/register.mjs --test test/host.test.mjs test/client.test.mjs test/state.test.mjs"
   },
   "keywords": [
     "dsh",
