@@ -144,6 +144,7 @@ window.__ModuleLoader__.load({
 
     const CONFIG_DEFAULTS = {
       enabled: true,
+      includeSubagents: true,
       comboMode: 'hybrid',
       tokensPerCombo: 1,
       showToolName: true,
@@ -194,7 +195,7 @@ window.__ModuleLoader__.load({
       for (const key of ['accentColor', 'numberColor']) {
         if (raw[key] === '' || (typeof raw[key] === 'string' && /^#[0-9a-f]{6}$/i.test(raw[key]))) out[key] = raw[key]
       }
-      for (const key of ['showGain', 'showTimer', 'particles', 'showToolName', 'shake', 'sound', 'screenVignette', 'recapCard', 'showMilestones', 'showCrit']) {
+      for (const key of ['showGain', 'showTimer', 'particles', 'showToolName', 'shake', 'sound', 'screenVignette', 'recapCard', 'showMilestones', 'showCrit', 'includeSubagents']) {
         if (typeof raw[key] === 'boolean') out[key] = raw[key]
       }
       if (['off', 'normal', 'strong'].includes(raw.animation)) out.animation = raw.animation
@@ -748,18 +749,21 @@ window.__ModuleLoader__.load({
 
       const tokensPerCombo = Math.max(1, Math.round(config?.tokensPerCombo || 1))
       const comboMode = config?.comboMode || 'hybrid'
+      const includeSubagents = config?.includeSubagents !== false
 
       const optionsRef = useRef({
         tokensPerCombo,
         excludedTools,
         expireMs: config?.expireMs,
         comboMode,
+        includeSubagents,
       })
       optionsRef.current = {
         tokensPerCombo,
         excludedTools,
         expireMs: config?.expireMs,
         comboMode,
+        includeSubagents,
       }
 
       useEffect(() => {
@@ -783,6 +787,7 @@ window.__ModuleLoader__.load({
         }
 
         let paceTimer = null
+        const activeChildren = new Map()
 
         const flush = () => {
           const curr = streamRef.current
@@ -828,13 +833,99 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const handleEntry = (entry) => {
+        const trackChild = (childId, label) => {
+          if (!childId || childId === sessionId || activeChildren.has(childId)) return
+          const opts = optionsRef.current
+          if (opts.includeSubagents === false) return
+
+          let childUnsub = null
+          let retainRef = null
+
+          const attachSource = (src) => {
+            if (!src || typeof src.subscribe !== 'function' || childUnsub !== null) return
+            childUnsub = src.subscribe(() => {
+              const snap = typeof src.getSnapshot === 'function' ? src.getSnapshot() : null
+              const change = snap?.change
+              if (change?.kind === 'append' && Array.isArray(change.entries)) {
+                for (const entry of change.entries) {
+                  handleEntry(entry, { id: childId, label })
+                }
+              }
+            })
+          }
+
+          const existingBinding = typeof sessions?.binding === 'function' ? sessions.binding(childId) : null
+          const existingSource = existingBinding?.eventSource || existingBinding?.session?.eventSource
+          if (existingSource) {
+            attachSource(existingSource)
+          }
+
+          if (typeof sessions?.retain === 'function') {
+            try {
+              retainRef = sessions.retain(childId, { source: 'dsh-combo' })
+              if (retainRef?.ready && typeof retainRef.ready.then === 'function') {
+                retainRef.ready.then((b) => {
+                  const s = b?.eventSource || b?.session?.eventSource || (typeof sessions?.binding === 'function' ? sessions.binding(childId)?.eventSource : null)
+                  if (s) attachSource(s)
+                }).catch(() => {})
+              }
+            } catch {}
+          }
+
+          activeChildren.set(childId, {
+            dispose: () => {
+              if (typeof childUnsub === 'function') {
+                try { childUnsub() } catch {}
+                childUnsub = null
+              }
+              if (retainRef && typeof retainRef.release === 'function') {
+                try { retainRef.release() } catch {}
+                retainRef = null
+              }
+            },
+          })
+        }
+
+        const scanChildren = () => {
+          const opts = optionsRef.current
+          if (opts.includeSubagents === false) return
+          if (!sessions?.list || typeof sessions.list.getSnapshot !== 'function') return
+          const snap = sessions.list.getSnapshot()
+          const byId = snap?.byId || {}
+          for (const [id, entry] of Object.entries(byId)) {
+            if (entry?.parentId === sessionId && id !== sessionId) {
+              trackChild(id, entry.title || entry.displayTitle || entry.label)
+            }
+          }
+          const catalog = snap?.projectionsBySession?.[sessionId]?.values?.subagentCatalog
+          if (Array.isArray(catalog)) {
+            for (const item of catalog) {
+              if (item?.id && item.id !== sessionId) {
+                trackChild(item.id, item.label)
+              }
+            }
+          }
+        }
+
+        const handleEntry = (entry, childContext = null) => {
           if (!entry || typeof entry !== 'object') return
           const event = entry.event
           if (!event || typeof event !== 'object') return
           const ref = streamRef.current
           if (ref.sessionId !== sessionId) return
           const opts = optionsRef.current
+
+          const isChild = childContext !== null
+          if (isChild && opts.includeSubagents === false) return
+
+          // Child turn boundaries do not reset the parent's combo
+          if (isChild && (event.type === 'turn/start' || event.type === 'turn/end')) {
+            ref.changedAt = typeof event.time === 'number' ? event.time : Date.now()
+            flush()
+            return
+          }
+
+          const prefix = isChild ? (childContext.label || '子智能体') : null
 
           if (event.type === 'assistant/live-chunk') {
             if (opts.comboMode === 'tools') return
@@ -859,7 +950,7 @@ window.__ModuleLoader__.load({
               const added = Math.floor(ref.remainder / opts.tokensPerCombo)
               ref.remainder = ref.remainder % opts.tokensPerCombo
               if (added > 0) {
-                ref.tool = label
+                ref.tool = prefix ? `${prefix}: ${label}` : label
                 ref.changedAt = at
                 notify(added)
               }
@@ -875,7 +966,8 @@ window.__ModuleLoader__.load({
                 ref.pending = 0
               }
               ref.combo += 1
-              ref.tool = name || '工具'
+              const toolName = name || '工具'
+              ref.tool = prefix ? `${prefix}: ${toolName}` : toolName
               ref.changedAt = at
               flush()
             }
@@ -888,11 +980,21 @@ window.__ModuleLoader__.load({
               clearTimeout(paceTimer)
               paceTimer = null
             }
+            for (const sub of activeChildren.values()) {
+              sub.dispose()
+            }
+            activeChildren.clear()
             ref.changedAt = typeof event.time === 'number' ? event.time : Date.now()
             flush()
           } else if (event.type === 'turn/end') {
             ref.changedAt = typeof event.time === 'number' ? event.time : Date.now()
             flush()
+          } else if (event.type === 'subagent/catalog') {
+            const childId = event.data?.childId
+            const label = event.data?.label
+            if (childId && childId !== sessionId) {
+              trackChild(childId, label)
+            }
           }
         }
 
@@ -906,6 +1008,12 @@ window.__ModuleLoader__.load({
           }
         })
 
+        scanChildren()
+        let unsubList = null
+        if (sessions?.list && typeof sessions.list.subscribe === 'function') {
+          unsubList = sessions.list.subscribe(scanChildren)
+        }
+
         return () => {
           if (paceTimer !== null) {
             clearTimeout(paceTimer)
@@ -914,17 +1022,40 @@ window.__ModuleLoader__.load({
           if (typeof unsubscribe === 'function') {
             unsubscribe()
           }
+          if (typeof unsubList === 'function') {
+            unsubList()
+          }
+          for (const sub of activeChildren.values()) {
+            sub.dispose()
+          }
+          activeChildren.clear()
         }
       }, [eventSource, sessionId])
 
+      let childProjectionsCombo = 0
+      if (includeSubagents && sessions?.list && typeof sessions.list.getSnapshot === 'function') {
+        const snap = sessions.list.getSnapshot()
+        const byId = snap?.byId || {}
+        const projections = snap?.projectionsBySession || {}
+        for (const [id, entry] of Object.entries(byId)) {
+          if (entry?.parentId === sessionId && id !== sessionId) {
+            const childDsh = projections[id]?.values?.[PROJECTION_KEY]
+            if (typeof childDsh?.combo === 'number' && childDsh.combo > 0) {
+              childProjectionsCombo += childDsh.combo
+            }
+          }
+        }
+      }
+      const effectiveViewCombo = view.combo + childProjectionsCombo
+
       const hasStream = streamState.sessionId === sessionId && streamState.combo > 0
-      let score = view.combo
+      let score = effectiveViewCombo
       if (comboMode === 'tokens') {
         score = streamState.combo
       } else if (comboMode === 'tools') {
-        score = hasStream ? Math.max(streamState.combo, view.combo) : view.combo
+        score = hasStream ? Math.max(streamState.combo, effectiveViewCombo) : effectiveViewCombo
       } else {
-        score = hasStream ? Math.max(streamState.combo, view.combo) : view.combo
+        score = hasStream ? Math.max(streamState.combo, effectiveViewCombo) : effectiveViewCombo
       }
       const tool = hasStream ? (streamState.tool || view.tool) : view.tool
       const changedAt = hasStream
@@ -2322,7 +2453,7 @@ window.__ModuleLoader__.load({
 /** Numeric ranges this page edits; the two delays are not on the gear panel. */
     const PAGE_RANGES = { ...CUSTOM_RANGES, expireMs: [0, 600000], pinPromptMs: [0, 60000] }
     /** Switches, including the one that decides whether a HUD exists at all. */
-    const PAGE_SWITCHES = ['enabled', 'showToolName', 'particles', 'shake', 'showGain', 'showTimer']
+    const PAGE_SWITCHES = ['enabled', 'includeSubagents', 'showToolName', 'particles', 'shake', 'showGain', 'showTimer']
     const OPTIONAL_SWITCHES = ['screenVignette', 'recapCard', 'showMilestones', 'showCrit']
 
     /**
@@ -2784,6 +2915,7 @@ window.__ModuleLoader__.load({
         tabPane('basic', '基础设置', '设置连击判定模式、倒计时进度条与触发节奏',
           card('连击行为与判定模式',
             toggle('enabled', '显示连击 HUD', '大模型输出或调用工具时呈现悬浮计数窗'),
+            toggle('includeSubagents', '计入子智能体输出', '将子智能体（Subagent/Teammate）的思考、工具调用与流式输出也计入主会话连击'),
             h('div', { key: 'mode-grid', style: { margin: '8px 0 6px' } },
               h('span', { style: { display: 'block', fontSize: '12px', fontWeight: 500, color: textSecondary, marginBottom: '6px' } }, '连击判定模式:'),
               h('div', { className: 'dsh-combo-preset-grid' },

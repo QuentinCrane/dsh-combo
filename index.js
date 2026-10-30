@@ -32,7 +32,7 @@ import z from '@deepseek-ai/schemastery'
 const PLUGIN_ID = 'dsh-combo'
 const PROJECTION_KEY = 'dshCombo'
 const CONFIG_ROUTE = '/dsh-combo/config'
-const CONFIG_REVISION = 6
+const CONFIG_REVISION = 7
 
 /** Positions accepted by both halves; the Client maps them onto CSS edges. */
 const POSITIONS = ['top-right', 'top-left', 'bottom-right', 'bottom-left']
@@ -64,6 +64,7 @@ const MAX_SOUND_FROM = 1000
  */
 export const CONFIG_DEFAULTS = {
   enabled: true,
+  includeSubagents: true,
   comboMode: 'hybrid',
   tokensPerCombo: 1,
   showToolName: true,
@@ -122,6 +123,7 @@ export const CONFIG_DEFAULTS = {
  */
 export const Config = z.object({
   enabled: z.any().default(CONFIG_DEFAULTS.enabled).volatile(),
+  includeSubagents: z.any().default(CONFIG_DEFAULTS.includeSubagents).volatile(),
   comboMode: z.any().default(CONFIG_DEFAULTS.comboMode).volatile(),
   tokensPerCombo: z.any().default(CONFIG_DEFAULTS.tokensPerCombo).volatile(),
   showToolName: z.any().default(CONFIG_DEFAULTS.showToolName).volatile(),
@@ -215,6 +217,7 @@ export function publicConfig(cfg) {
   }
   return {
     enabled: raw.enabled !== false && raw.enabled !== 'false',
+    includeSubagents: raw.includeSubagents !== false && raw.includeSubagents !== 'false',
     comboMode: COMBO_MODES.includes(raw.comboMode) ? raw.comboMode : CONFIG_DEFAULTS.comboMode,
     tokensPerCombo: Math.round(clampNumber(raw.tokensPerCombo, CONFIG_DEFAULTS.tokensPerCombo, 1, 100)),
     showToolName: raw.showToolName !== false && raw.showToolName !== 'false',

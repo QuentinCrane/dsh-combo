@@ -209,11 +209,20 @@ function mountCombo(options = {}) {
     return eventSources.get(sessionId)
   }
 
+  let listSnapshot = options.listSnapshot ?? { ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }
+  const listListeners = new Set()
+  const list = {
+    getSnapshot: () => listSnapshot,
+    subscribe: (fn) => { listListeners.add(fn); return () => listListeners.delete(fn) },
+    set: (next) => { listSnapshot = next; for (const fn of listListeners) fn() },
+  }
+
   const sessions = {
     binding: (sessionId) => ({
       session: { projections: { faceOf: () => faceOf(sessionId) } },
       eventSource: eventSourceOf(sessionId),
     }),
+    list,
   }
 
   let factory = null
@@ -275,7 +284,7 @@ function mountCombo(options = {}) {
     globalThis.window = previousWindow
   }
 
-  return { mounted, comboFace, current, faceOf, module, settingsPage, storage: options.storage, eventSource: eventSourceOf(initialSessionId) }
+  return { mounted, comboFace, current, faceOf, module, settingsPage, storage: options.storage, eventSource: eventSourceOf(initialSessionId), eventSourceOf, list }
 }
 
 /** Text directly inside nodes (not the whole subtree). */
@@ -1506,4 +1515,214 @@ test('ScreenVignette hex color parsing handles RGB components with zero correctl
   const bg = vignette.style?.background || ''
   assert.ok(bg.includes('255, 0, 0'), `background contains parsed red RGB 255, 0, 0 (got: ${bg})`)
   assert.ok(!bg.includes('255, 185, 129'), 'does not corrupt 0-components into default 185 or 129')
+})
+
+test('subagent outputs are included in active parent combo when spawned', async () => {
+  const { mounted, eventSource, eventSourceOf } = mountCombo()
+  await settle()
+
+  // 1. Parent starts turn and outputs some tokens
+  eventSource.append({
+    type: 'transient',
+    event: {
+      type: 'assistant/live-chunk',
+      time: 1000,
+      data: {
+        turn: 1, step: 1,
+        chunk: { type: 'text-delta', text: 'Delegating to worker' },
+      },
+    },
+  })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '3×')
+
+  // 2. Parent calls subagent and logs subagent/catalog fact
+  eventSource.append({
+    type: 'durable',
+    event: {
+      type: 'tool/call',
+      time: 1100,
+      data: { name: 'subagent' },
+    },
+  })
+  eventSource.append({
+    type: 'durable',
+    event: {
+      type: 'subagent/catalog',
+      time: 1110,
+      data: { childId: 'child-session-1', label: 'worker' },
+    },
+  })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '4×')
+  assert.equal(ownText(toolLabel(mounted)), 'subagent')
+
+  // 3. Child session streams reasoning chunks
+  const childSource = eventSourceOf('child-session-1')
+  childSource.append({
+    type: 'transient',
+    event: {
+      type: 'assistant/live-chunk',
+      time: 1200,
+      data: {
+        turn: 1, step: 1,
+        chunk: { type: 'reasoning-delta', text: 'Analyzing code' },
+      },
+    },
+  })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '6×', 'child tokens add directly to active combo')
+  assert.equal(ownText(toolLabel(mounted)), 'worker: 思考', 'child reasoning displays formatted label')
+
+  // 4. Child session calls a tool (e.g. bash)
+  childSource.append({
+    type: 'durable',
+    event: {
+      type: 'tool/call',
+      time: 1300,
+      data: { name: 'bash' },
+    },
+  })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '7×', 'child tool call increments active combo')
+  assert.equal(ownText(toolLabel(mounted)), 'worker: bash', 'child tool call displays worker: bash')
+
+  // 5. Child session finishes its turn - must NOT reset parent combo!
+  childSource.append({
+    type: 'durable',
+    event: {
+      type: 'turn/end',
+      time: 1400,
+      data: { turn: 1 },
+    },
+  })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '7×', 'child turn/end keeps active combo intact')
+
+  // 6. Parent resumes output and finishes
+  eventSource.append({
+    type: 'transient',
+    event: {
+      type: 'assistant/live-chunk',
+      time: 1500,
+      data: {
+        turn: 1, step: 2,
+        chunk: { type: 'text-delta', text: 'Done' },
+      },
+    },
+  })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '8×', 'parent continues combo seamlessly')
+  assert.equal(ownText(toolLabel(mounted)), '输出')
+})
+
+test('subagent discovery via sessions.list attaches to child events', async () => {
+  const { mounted, eventSource, eventSourceOf, list } = mountCombo()
+  await settle()
+
+  // Simulate subagent discovery via sessions.list snapshot
+  list.set({
+    ids: ['session-1', 'child-2'],
+    byId: {
+      'session-1': { id: 'session-1' },
+      'child-2': { id: 'child-2', parentId: 'session-1', label: 'researcher', running: true },
+    },
+    phase: 'ready',
+    projectionsBySession: {},
+  })
+  mounted.update()
+
+  const childSource = eventSourceOf('child-2')
+  childSource.append({
+    type: 'durable',
+    event: {
+      type: 'tool/call',
+      time: 2000,
+      data: { name: 'web_search' },
+    },
+  })
+  mounted.update()
+
+  assert.ok(hud(mounted))
+  assert.equal(nestedText(badge(mounted)), '1×')
+  assert.equal(ownText(toolLabel(mounted)), 'researcher: web_search')
+})
+
+test('includeSubagents: false ignores subagent events', async () => {
+  const { mounted, eventSource, eventSourceOf } = mountCombo({
+    config: { includeSubagents: false },
+  })
+  await settle()
+
+  eventSource.append({
+    type: 'durable',
+    event: {
+      type: 'subagent/catalog',
+      time: 3000,
+      data: { childId: 'child-ignored', label: 'ignored' },
+    },
+  })
+  mounted.update()
+
+  const childSource = eventSourceOf('child-ignored')
+  childSource.append({
+    type: 'durable',
+    event: {
+      type: 'tool/call',
+      time: 3100,
+      data: { name: 'bash' },
+    },
+  })
+  mounted.update()
+
+  assert.equal(hud(mounted), undefined, 'subagent output is ignored when includeSubagents is false')
+})
+
+test('parent turn/start resets combo and clears previous child subscriptions', async () => {
+  const { mounted, eventSource, eventSourceOf } = mountCombo()
+  await settle()
+
+  eventSource.append({
+    type: 'durable',
+    event: {
+      type: 'subagent/catalog',
+      time: 4000,
+      data: { childId: 'child-prev', label: 'prev-child' },
+    },
+  })
+  const prevChildSource = eventSourceOf('child-prev')
+  prevChildSource.append({
+    type: 'durable',
+    event: {
+      type: 'tool/call',
+      time: 4050,
+      data: { name: 'read' },
+    },
+  })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '1×')
+
+  // Parent starts a brand new turn
+  eventSource.append({
+    type: 'durable',
+    event: {
+      type: 'turn/start',
+      time: 4100,
+      data: { turn: 2 },
+    },
+  })
+  mounted.update()
+  assert.equal(hud(mounted), undefined, 'parent turn/start resets combo to 0')
+
+  // Old child firing now should not raise the fresh turn
+  prevChildSource.append({
+    type: 'durable',
+    event: {
+      type: 'tool/call',
+      time: 4200,
+      data: { name: 'grep' },
+    },
+  })
+  mounted.update()
+  assert.equal(hud(mounted), undefined, 'previous turn child is disconnected after parent turn/start')
 })

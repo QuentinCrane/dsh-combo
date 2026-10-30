@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0 — 2026-10-30
+
+- **Subagent & Multi-Agent Combo Integration**:
+  - Automatically track and include child subagents (`subagent`, `subagent_fork`, `spawn_teammate`, and workflow agents) into the active conversation's combo counter.
+  - Subagent streaming tokens (both reasoning `thinking` and text generation) seamlessly accumulate onto the active streak with live pacing and particle feedback.
+  - Subagent tool calls (such as `bash`, `read`, `glob`, `web_search`) increment the active combo, proudly labelled with the subagent context (e.g. `子智能体: bash` or `${label}: ${tool}`).
+  - Child turn boundaries preserve the parent's ongoing combo streak and keep the countdown timer refreshed, eliminating idle dropouts while waiting for subagents to complete.
+  - New configurable setting `includeSubagents` (defaults to `true`), with a 1-click toggle added to both the **Plugins → dsh-combo** configuration page and the HUD quick-tune popover.
+  - Clean lifecycle management: child session event streams and retain references are automatically monitored and safely released on turn reset, parent session switch, or component unmount.
+
 ## 0.7.0 — 2026-10-17
 
 - **Immersion Enhancements**:

@@ -60,6 +60,7 @@
 | 配置项 | 默认值 | 类型 | 说明 |
 |---|---:|---|---|
 | `enabled` | `true` | boolean | 开关连击悬浮 HUD 窗口。 |
+| `includeSubagents` | `true` | boolean | 是否将子智能体（Subagent/Teammate）的思考、工具调用与流式输出也计入主会话连击。 |
 | `comboMode` | `hybrid` | enum | 连击计算模式：`hybrid`（混合模式：流式打字暴击 + 工具调用全开）、`tokens`（纯 Token 打字模式）、`tools`（经典模式：仅工具调用与完整思考回合累加）。 |
 | `tokensPerCombo` | `1` | number | 流式打字输出时每多少个 Token 计为一次连击（`1`–`50`）。 |
 | `showToolName` | `true` | boolean | 在计数器下方显示调用的工具名或「思考」状态。 |

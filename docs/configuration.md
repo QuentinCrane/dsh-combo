@@ -60,6 +60,7 @@ Add a row for `dsh-combo` in your profile's `cordis.patch.yml`. Omitted settings
 | Setting | Default | Type | Description |
 |---|---:|---|---|
 | `enabled` | `true` | boolean | Toggle the floating combo HUD overlay. |
+| `includeSubagents` | `true` | boolean | Include thinking, tool calls, and streaming output from child subagents (Subagent/Teammate) into the active combo streak. |
 | `comboMode` | `hybrid` | enum | Calculation mode: `hybrid` (streaming tokens + tool calls), `tokens` (streaming tokens only), or `tools` (classic tool calls & completed model rounds only). |
 | `tokensPerCombo` | `1` | number | Streaming tokens needed per combo hit (`1`–`50`). |
 | `showToolName` | `true` | boolean | Display the active tool name or "思考" (thinking) label below the count. |

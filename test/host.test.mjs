@@ -285,7 +285,7 @@ test('the published config route serves the clamped config', () => {
   assert.equal(head.headers['Cache-Control'], 'no-store')
   assert.equal(payload.config.expireMs, 2_000)
   assert.equal(payload.config.sound, true)
-  assert.equal(payload.revision, 6, 'the revision lets a cached Client notice an upgrade')
+  assert.equal(payload.revision, 7, 'the revision lets a cached Client notice an upgrade')
 })
 
 test('the published config is clamped to known values', () => {
@@ -293,6 +293,9 @@ test('the published config is clamped to known values', () => {
   assert.deepEqual(publicConfig({ excludeTools: 'nope' }).excludeTools, [], 'a non-array is ignored, not fatal')
   assert.deepEqual(publicConfig({ excludeTools: ['bash'] }).excludeTools, ['bash'])
   assert.equal(publicConfig(undefined).enabled, true, 'no config at all still yields defaults')
+  assert.equal(publicConfig(undefined).includeSubagents, true)
+  assert.equal(publicConfig({ includeSubagents: false }).includeSubagents, false)
+  assert.equal(publicConfig({ includeSubagents: 'false' }).includeSubagents, false)
   assert.equal(publicConfig({ enabled: false, sound: true }).sound, true)
   assert.equal(publicConfig({ enabled: false }).enabled, false)
 })

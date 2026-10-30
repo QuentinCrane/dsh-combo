@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="dsh-combo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b2540"/>
+      <stop offset="1" stop-color="#0b1020"/>
+    </linearGradient>
+    <linearGradient id="heat" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9be779"/>
+      <stop offset=".55" stop-color="#ffd968"/>
+      <stop offset="1" stop-color="#ff936b"/>
+    </linearGradient>
+    <linearGradient id="cross" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ffd968"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <rect x="12" y="11" width="34" height="5" rx="2.5" fill="url(#heat)"/>
+  <path d="M25 29 41 51M45 29 22 51" fill="none" stroke="url(#cross)" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="50" cy="22" r="2.4" fill="#ffd968"/>
+  <circle cx="53.5" cy="31" r="1.5" fill="#9be779"/>
+  <circle cx="14" cy="30" r="1.6" fill="#ff936b"/>
+</svg>
