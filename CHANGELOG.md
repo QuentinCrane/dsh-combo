@@ -8,7 +8,17 @@
   - Subagent tool calls (such as `bash`, `read`, `glob`, `web_search`) increment the active combo, proudly labelled with the subagent context (e.g. `子智能体: bash` or `${label}: ${tool}`).
   - Child turn boundaries preserve the parent's ongoing combo streak and keep the countdown timer refreshed, eliminating idle dropouts while waiting for subagents to complete.
   - New configurable setting `includeSubagents` (defaults to `true`), with a 1-click toggle added to both the **Plugins → dsh-combo** configuration page and the HUD quick-tune popover.
-  - Clean lifecycle management: child session event streams and retain references are automatically monitored and safely released on turn reset, parent session switch, or component unmount.
+  - Clean lifecycle management: child session event streams and retain references are automatically monitored with guarded asynchronous release on turn reset, parent session switch, or component unmount.
+- **DSH Official Specification Alignment & Architectural Evolution**:
+  - Decoupled core logic into a modular 5-Layer Pipeline: `src/presets.js` (constants), `src/state.js` (Event Normalizer & State Machine), `src/audio.js` (Audio Synthesis math).
+  - Added comprehensive TypeScript declarations (`index.d.ts` and `client.d.ts`) and configured modern dual-face `types` exports.
+  - Full internationalization (i18n): complete UI dictionaries in `locale/en.json` and `locale/zh.json`, dynamically bound to DSH `ctx.locale` service with graceful fallbacks.
+  - Replaced legacy/non-standard CSS variables with official `--dsw-alias-*` theme tokens, guaranteeing contrast and consistency across Light and Dark themes.
+  - Declared `engines.dsh: ^0.2.0`, `@deepseek-ai/cordis` peerDependency, and top-level `icon` metadata in `package.json`.
+  - Enriched Schemastery `Config` schema with typed unions (`z.number()`, `z.boolean()`, `z.string()`) and descriptions for DSH `Config.listConfigs` inspection.
+  - Bound AudioContext and window gesture listeners to Cordis `ctx.effect()` for automatic disposal on plugin unload/reload.
+  - Built comprehensive Cordis contract test suite (`test/contract.test.mjs`) covering Context lifecycle, fiber disposal, projection checkpoints, and restore floor calculation.
+  - Enhanced CI workflow with cross-platform (Linux/macOS/Windows) and multi-version Node.js matrix testing.
 
 ## 0.7.0 — 2026-10-17
 
