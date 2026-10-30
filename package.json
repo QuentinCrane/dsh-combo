@@ -4,6 +4,7 @@
   "description": "PowerMode-style real-time streaming token and tool-call combo feedback for DeepSeek Harness, featuring 5 distinct presets, 6 synthesized audio themes, and a live HUD simulator.",
   "type": "module",
   "main": "./index.js",
+  "types": "./index.d.ts",
   "repository": {
     "type": "git",
     "url": "https://github.com/QuentinCrane/dsh-combo.git"
@@ -13,8 +14,14 @@
     "url": "https://github.com/QuentinCrane/dsh-combo/issues"
   },
   "exports": {
-    ".": "./index.js",
-    "./client": "./client.js",
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./client": {
+      "types": "./client.d.ts",
+      "default": "./client.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -22,7 +29,9 @@
   },
   "files": [
     "index.js",
+    "index.d.ts",
     "client.js",
+    "client.d.ts",
     "cordis.patch.yml",
     "icon.svg",
     "locale/*.json",

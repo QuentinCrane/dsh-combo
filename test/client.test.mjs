@@ -366,7 +366,8 @@ test('package.json declares the packages that provide those services', () => {
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.dsh.client.immediately, undefined,
     'ordinary feature plugins do not use the stage-one preload mark')
-  assert.equal(manifest.exports['./client'], './client.js')
+  const clientExport = typeof manifest.exports['./client'] === 'object' ? manifest.exports['./client'].default : manifest.exports['./client']
+  assert.equal(clientExport, './client.js')
   assert.equal(manifest.exports['./package.json'], './package.json')
   assert.equal(manifest.icon, './icon.svg', 'package root must declare top-level icon field')
   assert.equal(manifest.engines?.dsh, '^0.2.0', 'manifest must declare engines.dsh for compatibility preflight')
