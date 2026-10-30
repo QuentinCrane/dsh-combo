@@ -44,7 +44,7 @@
     "docs"
   ],
   "scripts": {
-    "test": "node --import ./test/register.mjs --test test/host.test.mjs test/client.test.mjs test/state.test.mjs"
+    "test": "node --import ./test/register.mjs --test test/host.test.mjs test/client.test.mjs test/state.test.mjs test/contract.test.mjs"
   },
   "keywords": [
     "dsh",
