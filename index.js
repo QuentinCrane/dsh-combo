@@ -114,53 +114,56 @@ export const CONFIG_DEFAULTS = {
  * volatile — the HUD is pure presentation, and a saved setting should be
  * visible at once.
  *
- * `any()` is deliberate. DSH serializes this schema to the browser and
- * validates writes against it, but a profile patch stays user-authored YAML:
- * `publicConfig` already clamps each field, and a stricter type here would turn
- * a quoted number (such as `soundVolume: '0.35'` from older setups) into a row
- * that refuses to load. Keeping `any()` guarantees seamless upgrades and
- * robust error-free parsing across all user environments.
+ * Schemas use typed unions (e.g. `z.union([z.number(), z.string()])`) with
+ * explicit human-readable descriptions, ensuring DSH Config inspection
+ * (`Config.listConfigs`) generates rich metadata while tolerating YAML quoted
+ * values.
  */
+const boolField = (def, desc) => z.union([z.boolean(), z.string()]).default(def).description(desc).volatile()
+const numField = (def, desc) => z.union([z.number(), z.string()]).default(def).description(desc).volatile()
+const strField = (def, desc) => z.string().default(def).description(desc).volatile()
+const arrField = (def, desc) => z.union([z.array(z.string()), z.any()]).default(def).description(desc).volatile()
+
 export const Config = z.object({
-  enabled: z.any().default(CONFIG_DEFAULTS.enabled).volatile(),
-  includeSubagents: z.any().default(CONFIG_DEFAULTS.includeSubagents).volatile(),
-  comboMode: z.any().default(CONFIG_DEFAULTS.comboMode).volatile(),
-  tokensPerCombo: z.any().default(CONFIG_DEFAULTS.tokensPerCombo).volatile(),
-  showToolName: z.any().default(CONFIG_DEFAULTS.showToolName).volatile(),
-  animation: z.any().default(CONFIG_DEFAULTS.animation).volatile(),
-  particles: z.any().default(CONFIG_DEFAULTS.particles).volatile(),
-  preset: z.any().default(CONFIG_DEFAULTS.preset).volatile(),
-  colorTheme: z.any().default(CONFIG_DEFAULTS.colorTheme).volatile(),
-  timerMs: z.any().default(CONFIG_DEFAULTS.timerMs).volatile(),
-  powerThreshold: z.any().default(CONFIG_DEFAULTS.powerThreshold).volatile(),
-  effectFrequency: z.any().default(CONFIG_DEFAULTS.effectFrequency).volatile(),
-  shake: z.any().default(CONFIG_DEFAULTS.shake).volatile(),
-  shakeIntensity: z.any().default(CONFIG_DEFAULTS.shakeIntensity).volatile(),
-  scale: z.any().default(CONFIG_DEFAULTS.scale).volatile(),
-  offsetX: z.any().default(CONFIG_DEFAULTS.offsetX).volatile(),
-  offsetY: z.any().default(CONFIG_DEFAULTS.offsetY).volatile(),
-  barHeight: z.any().default(CONFIG_DEFAULTS.barHeight).volatile(),
-  particleCount: z.any().default(CONFIG_DEFAULTS.particleCount).volatile(),
-  particleSize: z.any().default(CONFIG_DEFAULTS.particleSize).volatile(),
-  particleSpread: z.any().default(CONFIG_DEFAULTS.particleSpread).volatile(),
-  effectDurationMs: z.any().default(CONFIG_DEFAULTS.effectDurationMs).volatile(),
-  glow: z.any().default(CONFIG_DEFAULTS.glow).volatile(),
-  accentColor: z.any().default(CONFIG_DEFAULTS.accentColor).volatile(),
-  numberColor: z.any().default(CONFIG_DEFAULTS.numberColor).volatile(),
-  showGain: z.any().default(CONFIG_DEFAULTS.showGain).volatile(),
-  showTimer: z.any().default(CONFIG_DEFAULTS.showTimer).volatile(),
-  position: z.any().default(CONFIG_DEFAULTS.position).volatile(),
-  excludeTools: z.any().default(CONFIG_DEFAULTS.excludeTools).volatile(),
-  expireMs: z.any().default(CONFIG_DEFAULTS.expireMs).volatile(),
-  sound: z.any().default(CONFIG_DEFAULTS.sound).volatile(),
-  soundTheme: z.any().default(CONFIG_DEFAULTS.soundTheme).volatile(),
-  soundVolume: z.any().default(CONFIG_DEFAULTS.soundVolume).volatile(),
-  soundFrom: z.any().default(CONFIG_DEFAULTS.soundFrom).volatile(),
-  pinPromptMs: z.any().default(CONFIG_DEFAULTS.pinPromptMs).volatile(),
-  screenVignette: z.any().default(CONFIG_DEFAULTS.screenVignette).volatile(),
-  recapCard: z.any().default(CONFIG_DEFAULTS.recapCard).volatile(),
-  showMilestones: z.any().default(CONFIG_DEFAULTS.showMilestones).volatile(),
-  showCrit: z.any().default(CONFIG_DEFAULTS.showCrit).volatile(),
+  enabled: boolField(CONFIG_DEFAULTS.enabled, 'Toggle the combo HUD overlay display'),
+  includeSubagents: boolField(CONFIG_DEFAULTS.includeSubagents, 'Include subagents streaming output and tool calls into active combo'),
+  comboMode: strField(CONFIG_DEFAULTS.comboMode, 'Combo calculation mode: hybrid | tokens | tools'),
+  tokensPerCombo: numField(CONFIG_DEFAULTS.tokensPerCombo, 'Streaming tokens required per combo increment (1-100)'),
+  showToolName: boolField(CONFIG_DEFAULTS.showToolName, 'Show active tool name or "思考" label under the combo counter'),
+  animation: strField(CONFIG_DEFAULTS.animation, 'Visual motion intensity: off | normal | strong'),
+  particles: boolField(CONFIG_DEFAULTS.particles, 'Enable particle burst effects on combo hit'),
+  preset: strField(CONFIG_DEFAULTS.preset, 'Visual preset: particles | fireworks | slash | aura | glitch'),
+  colorTheme: strField(CONFIG_DEFAULTS.colorTheme, 'Color palette: classic | cyberpunk | sunset | matrix | frost'),
+  timerMs: numField(CONFIG_DEFAULTS.timerMs, 'Combo countdown duration in milliseconds (1000-60000)'),
+  powerThreshold: numField(CONFIG_DEFAULTS.powerThreshold, 'Minimum combo count required before triggering particle effects'),
+  effectFrequency: numField(CONFIG_DEFAULTS.effectFrequency, 'Particle trigger interval frequency (1-20)'),
+  shake: boolField(CONFIG_DEFAULTS.shake, 'Enable HUD badge shake effect on increment'),
+  shakeIntensity: numField(CONFIG_DEFAULTS.shakeIntensity, 'Shake movement intensity in pixels (0-12)'),
+  scale: numField(CONFIG_DEFAULTS.scale, 'HUD overall scale multiplier (0.5-2)'),
+  offsetX: numField(CONFIG_DEFAULTS.offsetX, 'Horizontal screen edge offset in pixels (0-240)'),
+  offsetY: numField(CONFIG_DEFAULTS.offsetY, 'Vertical screen edge offset in pixels (0-240)'),
+  barHeight: numField(CONFIG_DEFAULTS.barHeight, 'Countdown progress bar height in pixels (2-16)'),
+  particleCount: numField(CONFIG_DEFAULTS.particleCount, 'Particle count per burst (0-80)'),
+  particleSize: numField(CONFIG_DEFAULTS.particleSize, 'Individual particle size in pixels (1-12)'),
+  particleSpread: numField(CONFIG_DEFAULTS.particleSpread, 'Particle burst spread multiplier (0.25-2)'),
+  effectDurationMs: numField(CONFIG_DEFAULTS.effectDurationMs, 'Burst animation duration in milliseconds (200-2500)'),
+  glow: numField(CONFIG_DEFAULTS.glow, 'Aura glow intensity (0-2)'),
+  accentColor: strField(CONFIG_DEFAULTS.accentColor, 'Custom accent hex color override (e.g. #38bdf8)'),
+  numberColor: strField(CONFIG_DEFAULTS.numberColor, 'Custom combo number hex color override'),
+  showGain: boolField(CONFIG_DEFAULTS.showGain, 'Show floating +1 gain indicator'),
+  showTimer: boolField(CONFIG_DEFAULTS.showTimer, 'Show countdown progress bar'),
+  position: strField(CONFIG_DEFAULTS.position, 'HUD corner position: top-right | top-left | bottom-right | bottom-left'),
+  excludeTools: arrField(CONFIG_DEFAULTS.excludeTools, 'Array of tool names excluded from combo calculation'),
+  expireMs: numField(CONFIG_DEFAULTS.expireMs, 'Idle gap duration in milliseconds that breaks combo (0 for pure turn-based)'),
+  sound: boolField(CONFIG_DEFAULTS.sound, 'Enable synthesized Web Audio combo hits'),
+  soundTheme: strField(CONFIG_DEFAULTS.soundTheme, 'Sound theme: blip | keyboard | bubble | arcade | laser | melodic'),
+  soundVolume: numField(CONFIG_DEFAULTS.soundVolume, 'Audio volume level (0-1)'),
+  soundFrom: numField(CONFIG_DEFAULTS.soundFrom, 'Combo count threshold to start playing audio'),
+  pinPromptMs: numField(CONFIG_DEFAULTS.pinPromptMs, 'Duration to display keep-streak prompt on turn end in ms'),
+  screenVignette: boolField(CONFIG_DEFAULTS.screenVignette, 'Enable immersive screen edge vignette glow at high combos'),
+  recapCard: boolField(CONFIG_DEFAULTS.recapCard, 'Show turn summary recap card on combo completion'),
+  showMilestones: boolField(CONFIG_DEFAULTS.showMilestones, 'Show milestone notifications (50x, 100x, etc.)'),
+  showCrit: boolField(CONFIG_DEFAULTS.showCrit, 'Enable critical hit visual and auditory flourishes'),
 })
 
 /**

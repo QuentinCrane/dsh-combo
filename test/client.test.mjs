@@ -217,12 +217,28 @@ function mountCombo(options = {}) {
     set: (next) => { listSnapshot = next; for (const fn of listListeners) fn() },
   }
 
+  const retainedRefs = []
   const sessions = {
     binding: (sessionId) => ({
       session: { projections: { faceOf: () => faceOf(sessionId) } },
       eventSource: eventSourceOf(sessionId),
     }),
     list,
+    retain: (childId, meta) => {
+      if (options.retain) return options.retain(childId, meta)
+      let released = false
+      const ref = {
+        childId,
+        meta,
+        ready: Promise.resolve({
+          eventSource: eventSourceOf(childId),
+        }),
+        get released() { return released },
+        release: () => { released = true },
+      }
+      retainedRefs.push(ref)
+      return ref
+    },
   }
 
   let factory = null
@@ -237,6 +253,7 @@ function mountCombo(options = {}) {
   let mounted = null
   let module = null
   let settingsPage = null
+  let appliedEffects = []
   try {
     // The bundle is a classic script; a function scope supplies its globals. The
     // config fetch starts on the first render, so it stays stubbed until then.
@@ -250,6 +267,7 @@ function mountCombo(options = {}) {
     module.__resetConfigCacheForTests?.()
 
     const registered = []
+    appliedEffects = []
     settingsPage = null
     module.apply({
       sessions,
@@ -257,6 +275,10 @@ function mountCombo(options = {}) {
       slots: {
         inject: (owner, callback) => callback(),
         register: (slotOptions, component) => { registered.push({ slotOptions, component }); return component },
+      },
+      effect: (factory, label) => {
+        appliedEffects.push({ factory, label })
+        return factory()
       },
       // The settings page is injected softly; a test opts in by handing over a
       // form, and `served: false` keeps the Host from serving the namespace.
@@ -284,7 +306,7 @@ function mountCombo(options = {}) {
     globalThis.window = previousWindow
   }
 
-  return { mounted, comboFace, current, faceOf, module, settingsPage, storage: options.storage, eventSource: eventSourceOf(initialSessionId), eventSourceOf, list }
+  return { mounted, comboFace, current, faceOf, module, settingsPage, storage: options.storage, eventSource: eventSourceOf(initialSessionId), eventSourceOf, list, retainedRefs, appliedEffects }
 }
 
 /** Text directly inside nodes (not the whole subtree). */
@@ -338,12 +360,17 @@ test('package.json declares the packages that provide those services', () => {
     '@deepseek-ai/dsh-client-ui-slots',
     '@deepseek-ai/dsh-api-session-controller',
     '@deepseek-ai/dsh-client-ui-session',
+    '@deepseek-ai/dsh-client-ui-settings',
   ])
   assert.equal(manifest.dsh.client.platform, 'web')
   assert.equal(manifest.dsh.client.immediately, undefined,
     'ordinary feature plugins do not use the stage-one preload mark')
   assert.equal(manifest.exports['./client'], './client.js')
   assert.equal(manifest.exports['./package.json'], './package.json')
+  assert.equal(manifest.icon, './icon.svg', 'package root must declare top-level icon field')
+  assert.equal(manifest.engines?.dsh, '^0.2.0', 'manifest must declare engines.dsh for compatibility preflight')
+  assert.ok(manifest.peerDependencies['@deepseek-ai/cordis'], 'manifest must declare @deepseek-ai/cordis peer')
+  assert.ok(manifest.peerDependencies['@deepseek-ai/schemastery'], 'manifest must declare @deepseek-ai/schemastery peer')
 })
 
 test('the active Session is resolved through the public binding and projection faces', async () => {
@@ -1725,4 +1752,67 @@ test('parent turn/start resets combo and clears previous child subscriptions', a
   })
   mounted.update()
   assert.equal(hud(mounted), undefined, 'previous turn child is disconnected after parent turn/start')
+})
+
+test('plugin registers Cordis effect for audio and gesture cleanup', () => {
+  const { appliedEffects } = mountCombo()
+  const audioCleanup = appliedEffects.find(e => e.label === 'dsh-combo: audio and gesture cleanup')
+  assert.ok(audioCleanup, 'plugin must register audio and gesture cleanup effect with Cordis')
+})
+
+test('subagent retain reference is safely released if parent resets before retain resolves', async () => {
+  let resolveReady
+  const slowReady = new Promise(resolve => { resolveReady = resolve })
+  let releaseCalled = false
+
+  const { mounted, eventSource, eventSourceOf } = mountCombo({
+    retain: (childId) => ({
+      childId,
+      ready: slowReady,
+      release: () => { releaseCalled = true },
+    }),
+  })
+  await settle()
+
+  // 1. Discover child while retain is still pending in flight
+  eventSource.append({
+    type: 'durable',
+    event: {
+      type: 'subagent/catalog',
+      time: 5000,
+      data: { childId: 'child-slow', label: 'slow-worker' },
+    },
+  })
+  mounted.update()
+
+  // 2. Parent turn resets immediately before retain resolves
+  eventSource.append({
+    type: 'durable',
+    event: {
+      type: 'turn/start',
+      time: 5050,
+      data: { turn: 2 },
+    },
+  })
+  mounted.update()
+  assert.equal(releaseCalled, true, 'retain release must be called when child is cleared')
+
+  // 3. Now slow ready finally resolves
+  resolveReady({
+    eventSource: eventSourceOf('child-slow'),
+  })
+  await settle()
+
+  // Child emits events now - must be ignored because it was already disposed
+  const childSource = eventSourceOf('child-slow')
+  childSource.append({
+    type: 'durable',
+    event: {
+      type: 'tool/call',
+      time: 5100,
+      data: { name: 'bash' },
+    },
+  })
+  mounted.update()
+  assert.equal(hud(mounted), undefined, 'events after cancelled retain must not attach')
 })

@@ -213,7 +213,6 @@ window.__ModuleLoader__.load({
     // so the saved value takes over instead of hiding behind a stale quick tune.
     const overrideListeners = new Set()
     const previewTriggerListeners = new Set()
-    let globalConfigForm = null
 
     function triggerGlobalPreview(options = {}) {
       for (const listener of previewTriggerListeners) {
@@ -411,6 +410,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------------
     let audioEngine = null
     let gestureHooked = false
+    let cleanupGesture = null
     let lastSoundAt = -Infinity
 
     function audioContext() {
@@ -442,9 +442,17 @@ window.__ModuleLoader__.load({
         }
         document.removeEventListener('pointerdown', unlock)
         document.removeEventListener('keydown', unlock)
+        cleanupGesture = null
+        gestureHooked = false
       }
       document.addEventListener('pointerdown', unlock)
       document.addEventListener('keydown', unlock)
+      cleanupGesture = () => {
+        document.removeEventListener('pointerdown', unlock)
+        document.removeEventListener('keydown', unlock)
+        cleanupGesture = null
+        gestureHooked = false
+      }
     }
 
     /**
@@ -838,12 +846,14 @@ window.__ModuleLoader__.load({
           const opts = optionsRef.current
           if (opts.includeSubagents === false) return
 
+          let disposed = false
           let childUnsub = null
           let retainRef = null
 
           const attachSource = (src) => {
-            if (!src || typeof src.subscribe !== 'function' || childUnsub !== null) return
+            if (disposed || !src || typeof src.subscribe !== 'function' || childUnsub !== null) return
             childUnsub = src.subscribe(() => {
+              if (disposed) return
               const snap = typeof src.getSnapshot === 'function' ? src.getSnapshot() : null
               const change = snap?.change
               if (change?.kind === 'append' && Array.isArray(change.entries)) {
@@ -865,6 +875,13 @@ window.__ModuleLoader__.load({
               retainRef = sessions.retain(childId, { source: 'dsh-combo' })
               if (retainRef?.ready && typeof retainRef.ready.then === 'function') {
                 retainRef.ready.then((b) => {
+                  if (disposed) {
+                    if (retainRef && typeof retainRef.release === 'function') {
+                      try { retainRef.release() } catch {}
+                      retainRef = null
+                    }
+                    return
+                  }
                   const s = b?.eventSource || b?.session?.eventSource || (typeof sessions?.binding === 'function' ? sessions.binding(childId)?.eventSource : null)
                   if (s) attachSource(s)
                 }).catch(() => {})
@@ -874,6 +891,7 @@ window.__ModuleLoader__.load({
 
           activeChildren.set(childId, {
             dispose: () => {
+              disposed = true
               if (typeof childUnsub === 'function') {
                 try { childUnsub() } catch {}
                 childUnsub = null
@@ -1472,7 +1490,7 @@ window.__ModuleLoader__.load({
         fontSize: '11px',
         lineHeight: 1.5,
         fontFamily: 'var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
-        color: 'var(--dsw-alias-text-secondary, #aaa)',
+        color: 'var(--dsw-alias-label-secondary, #aaa)',
         opacity: ghostShown ? 0.5 : 0.75,
         maxWidth: 'min(240px, calc(100vw - 36px))',
         overflow: 'hidden',
@@ -1510,7 +1528,7 @@ window.__ModuleLoader__.load({
         borderRadius: '4px',
         border: 'none',
         background: 'transparent',
-        color: pin.active ? tier.accent : 'var(--dsw-alias-text-secondary, #aaa)',
+        color: pin.active ? tier.accent : 'var(--dsw-alias-label-secondary, #aaa)',
         opacity: pin.active ? 1 : 0.45,
         transition: 'opacity 160ms ease, color 160ms ease',
       }
@@ -1725,16 +1743,16 @@ window.__ModuleLoader__.load({
      */
     function controlKit(config, write, { compact = false } = {}) {
       const accent = 'var(--dsh-c-accent, var(--dsw-alias-brand-primary, var(--dsh-combo-control-accent, #10b981)))'
-      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #0f172a)))'
-      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, var(--dsw-alias-text-secondary, #64748b)))'
+      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, #0f172a))'
+      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, #64748b))'
       const itemBg = compact
         ? 'transparent'
-        : 'var(--dsh-c-item-bg, var(--dsw-alias-bg-module-platform, rgba(125, 125, 125, 0.04)))'
+        : 'var(--dsh-c-item-bg, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.04)))'
       const itemBorder = compact
         ? 'transparent'
         : 'var(--dsh-c-item-border, var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.12)))'
-      const cardBg = 'var(--dsh-c-card-bg, var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.85))))'
-      const cardBorder = 'var(--dsh-c-card-border, var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, rgba(125, 125, 125, 0.15))))'
+      const cardBg = 'var(--dsh-c-card-bg, var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.85)))'
+      const cardBorder = 'var(--dsh-c-card-border, var(--dsw-alias-border-l2, rgba(125, 125, 125, 0.15)))'
 
       const range = (key, label, min, max, step, unit = '', desc = '') => {
         const val = typeof config[key] === 'number' && Number.isFinite(config[key]) ? config[key] : min
@@ -2093,7 +2111,7 @@ window.__ModuleLoader__.load({
                   padding: '2px 5px',
                   borderRadius: '4px',
                   border: '1px solid var(--dsw-alias-border-l1, rgba(125,125,125,0.2))',
-                  background: config[key] === '' ? 'var(--dsw-alias-brand-primary-fade, rgba(37,99,235,0.12))' : 'transparent',
+                  background: config[key] === '' ? 'var(--dsw-alias-bg-layer-2, rgba(37,99,235,0.12))' : 'transparent',
                   color: config[key] === '' ? accent : textSecondary,
                   cursor: 'pointer',
                 },
@@ -2507,7 +2525,7 @@ window.__ModuleLoader__.load({
   box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.35);
   overflow: hidden;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  color: var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #f8fafc));
+  color: var(--dsw-alias-label-primary, #f8fafc);
   box-sizing: border-box;
   transition: all 200ms ease;
 }
@@ -2518,7 +2536,7 @@ window.__ModuleLoader__.load({
   justify-content: space-between;
   height: 48px;
   padding: 0 18px;
-  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08)));
+  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08));
   border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
   user-select: none;
   box-sizing: border-box;
@@ -2535,7 +2553,7 @@ window.__ModuleLoader__.load({
   min-width: 200px;
   max-width: 200px;
   flex-shrink: 0;
-  background: var(--dsw-alias-bg-module-platform, var(--dsw-specific-sidebar-fill, rgba(125, 125, 125, 0.05)));
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05)));
   border-right: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
   padding: 16px 10px;
   display: flex;
@@ -2552,7 +2570,7 @@ window.__ModuleLoader__.load({
   border-radius: 10px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--dsw-alias-label-secondary, var(--dsw-alias-text-secondary, #94a3b8));
+  color: var(--dsw-alias-label-secondary, #94a3b8);
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
@@ -2562,13 +2580,13 @@ window.__ModuleLoader__.load({
   box-sizing: border-box;
 }
 .dsh-combo-nav-item:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(125, 125, 125, 0.1));
-  color: var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #ffffff));
+  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
+  color: var(--dsw-alias-label-primary, #ffffff);
   transform: translateX(2px);
 }
 .dsh-combo-nav-item.active {
-  background: var(--dsw-alias-brand-primary-fade, rgba(37, 99, 235, 0.15));
-  border-color: var(--dsw-alias-brand-primary-fade2, rgba(37, 99, 235, 0.3));
+  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
+  border-color: var(--dsw-alias-border-l1, rgba(37, 99, 235, 0.3));
   color: var(--dsw-alias-brand-primary, #38bdf8);
   font-weight: 600;
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.15);
@@ -2604,7 +2622,7 @@ window.__ModuleLoader__.load({
   border-radius: 14px;
   padding: 16px 20px;
   margin-bottom: 16px;
-  background: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05)));
+  background: var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05));
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
   transition: all 180ms ease;
   box-sizing: border-box;
@@ -2616,7 +2634,7 @@ window.__ModuleLoader__.load({
 .dsh-combo-card-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #f8fafc));
+  color: var(--dsw-alias-label-primary, #f8fafc);
   margin-bottom: 12px;
 }
 
@@ -2625,7 +2643,7 @@ window.__ModuleLoader__.load({
   align-items: center;
   justify-content: space-between;
   padding: 14px 20px;
-  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08)));
+  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08));
   border-top: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
   flex-wrap: wrap;
   gap: 12px;
@@ -2707,8 +2725,8 @@ window.__ModuleLoader__.load({
   padding: 12px 10px;
   border-radius: 12px;
   border: 1.5px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
-  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05)));
-  color: var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, inherit));
+  background: var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05));
+  color: var(--dsw-alias-label-primary, inherit);
   cursor: pointer;
   text-align: center;
   transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
@@ -2716,13 +2734,13 @@ window.__ModuleLoader__.load({
 }
 .dsh-combo-preset-item:hover {
   border-color: var(--dsw-alias-brand-primary, #38bdf8);
-  background: var(--dsw-alias-interactive-bg-hover, rgba(125, 125, 125, 0.1));
+  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.15);
 }
 .dsh-combo-preset-item.active {
   border-color: var(--dsw-alias-brand-primary, #38bdf8);
-  background: var(--dsw-alias-brand-primary-fade, rgba(37, 99, 235, 0.15));
+  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
   box-shadow: 0 0 12px rgba(37, 99, 235, 0.25);
 }
 
@@ -2740,20 +2758,20 @@ window.__ModuleLoader__.load({
   padding: 9px 12px;
   border-radius: 10px;
   border: 1.5px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.18));
-  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05)));
-  color: var(--dsw-alias-label-secondary, var(--dsw-alias-text-secondary, #94a3b8));
+  background: var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05));
+  color: var(--dsw-alias-label-secondary, #94a3b8);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: all 0.16s ease;
 }
 .dsh-combo-pos-btn:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(125, 125, 125, 0.1));
-  color: var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #f8fafc));
+  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
+  color: var(--dsw-alias-label-primary, #f8fafc);
   transform: translateY(-1px);
 }
 .dsh-combo-pos-btn.active {
-  background: var(--dsw-alias-brand-primary-fade, rgba(37, 99, 235, 0.15));
+  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
   border-color: var(--dsw-alias-brand-primary, #38bdf8);
   color: var(--dsw-alias-brand-primary, #38bdf8);
   font-weight: 600;
@@ -2779,20 +2797,20 @@ window.__ModuleLoader__.load({
   font-weight: 500;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--dsw-alias-label-secondary, var(--dsw-alias-text-secondary, #94a3b8));
+  color: var(--dsw-alias-label-secondary, #94a3b8);
   cursor: pointer;
   white-space: nowrap;
   transition: all 160ms cubic-bezier(0.16, 1, 0.3, 1);
   box-sizing: border-box;
 }
 .dsh-combo-tab-btn:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(125, 125, 125, 0.1));
-  color: var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #f8fafc));
+  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
+  color: var(--dsw-alias-label-primary, #f8fafc);
   transform: translateY(-1px);
 }
 .dsh-combo-tab-btn.active {
-  background: var(--dsw-alias-brand-primary-fade, rgba(37, 99, 235, 0.15));
-  border-color: var(--dsw-alias-brand-primary-fade2, rgba(37, 99, 235, 0.35));
+  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
+  border-color: var(--dsw-alias-border-l1, rgba(37, 99, 235, 0.35));
   color: var(--dsw-alias-brand-primary, #38bdf8);
   font-weight: 600;
   box-shadow: 0 1px 6px rgba(37, 99, 235, 0.2);
@@ -3170,8 +3188,8 @@ const POP_TABS = [
         ensureConfigStyles()
       }, [])
 
-      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #0f172a)))'
-      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, var(--dsw-alias-text-secondary, #64748b)))'
+      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, #0f172a))'
+      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, #64748b))'
       const accent = 'var(--dsh-c-accent, var(--dsw-alias-brand-primary, var(--dsh-combo-control-accent, #10b981)))'
 
       const save = (key, raw) => {
@@ -3307,7 +3325,7 @@ const POP_TABS = [
                   fontSize: '11px',
                   borderRadius: '6px',
                   border: active ? '1px solid var(--dsw-alias-brand-primary, #38bdf8)' : '1px solid transparent',
-                  background: active ? 'var(--dsw-alias-brand-primary-fade, rgba(56, 189, 248, 0.18))' : 'transparent',
+                  background: active ? 'var(--dsw-alias-bg-layer-2, rgba(56, 189, 248, 0.18))' : 'transparent',
                   color: active ? 'var(--dsw-alias-brand-primary, #38bdf8)' : textSecondary,
                   cursor: 'pointer',
                   transition: 'all 120ms ease',
@@ -3848,8 +3866,8 @@ const POP_TABS = [
       const [demoCombo, setDemoCombo] = useState(24)
       const [demoTool, setDemoTool] = useState('思考')
 
-      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, var(--dsw-alias-text-primary, #0f172a)))'
-      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, var(--dsw-alias-text-secondary, #64748b)))'
+      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, #0f172a))'
+      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, #64748b))'
 
       if (props?.view === 'summary') {
         return h('div', {
@@ -4076,25 +4094,28 @@ const POP_TABS = [
      * ring, which keeps this sheet fixed no matter how long a combo runs.
      */
     function ComboStyles() {
-      const frames = ['@keyframes dshcombo-countdown{from{transform:scaleX(1)}to{transform:scaleX(0)}}']
-      for (let index = 0; index < MOTION_RING; index += 1) {
-        frames.push(`@keyframes dshcombo-pop-${index}{0%{transform:scale(var(--dsh-combo-pop-scale,1.2))}42%{transform:scale(.97)}100%{transform:scale(1)}}`)
-        frames.push(`@keyframes dshcombo-pop-strong-${index}{0%{transform:scale(1.38) rotate(-3deg)}40%{transform:scale(.94) rotate(1deg)}72%{transform:scale(1.05)}100%{transform:scale(1)}}`)
-        frames.push(`@keyframes dshcombo-shake-${index}{0%,100%{translate:0 0}20%{translate:calc(-1 * var(--dsh-combo-shake,3px)) 1px}40%{translate:var(--dsh-combo-shake,3px) -1px}60%{translate:calc(-.66 * var(--dsh-combo-shake,3px)) 0}80%{translate:calc(.33 * var(--dsh-combo-shake,3px)) 0}}`)
-        frames.push(`@keyframes dshcombo-float-${index}{0%{transform:translateY(4px);opacity:0}15%{opacity:1}65%{opacity:1}100%{transform:translateY(-14px);opacity:0}}`)
-        frames.push(`@keyframes dshcombo-spark-${index}{0%{opacity:0;transform:translate(0,0) scale(.5)}8%{opacity:1}60%{opacity:.85;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) scale(1)}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-fall)) scale(.3)}}`)
-        frames.push(`@keyframes dshcombo-flames-${index}{0%{opacity:0;transform:translate(0,0) scale(.5)}12%{opacity:1}55%{opacity:.9}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) scale(.15) rotate(-20deg)}}`)
-        frames.push(`@keyframes dshcombo-fireworks-${index}{0%{opacity:1;transform:translate(0,0) scale(.4)}45%{opacity:1;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) scale(1)}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-fall)) scale(.15)}}`)
-        frames.push(`@keyframes dshcombo-rift-${index}{0%{opacity:0;transform:translate(0,0) rotate(0)}15%{opacity:1}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) rotate(var(--dsh-combo-spin)) scale(.1)}}`)
-        frames.push(`@keyframes dshcombo-portal-${index}{0%{opacity:0;transform:scale(.25) rotate(-20deg)}25%{opacity:.9}100%{opacity:0;transform:scale(1.5) rotate(15deg)}}`)
-      }
-      frames.push('[data-dsh-combo-preset-select]:focus-visible{outline:2px solid currentColor;outline-offset:2px}')
-      frames.push('[data-dsh-combo-preset-select] option{background:var(--dsw-alias-bg-base,#202124);color:var(--dsw-alias-text-primary,#eee)}')
-      frames.push('[data-dsh-combo-pin]:hover{opacity:1!important}')
-      frames.push('[data-dsh-combo-pin]:focus-visible{opacity:1!important;outline:2px solid currentColor;outline-offset:3px}')
-      frames.push('@media(max-width:480px){[data-dsh-combo-badge]{zoom:.8}}')
-      frames.push('@media (prefers-reduced-motion:reduce){[data-dsh-combo],[data-dsh-combo] *:not([data-dsh-combo-bar]){animation:none!important;transition:none!important}[data-dsh-combo-burst]{display:none!important}[data-dsh-combo-vignette]{animation:none!important;transition:none!important}}')
-      return h('style', { 'data-dsh-combo-style': '' }, frames.join(''))
+      const frames = useMemo(() => {
+        const list = ['@keyframes dshcombo-countdown{from{transform:scaleX(1)}to{transform:scaleX(0)}}']
+        for (let index = 0; index < MOTION_RING; index += 1) {
+          list.push(`@keyframes dshcombo-pop-${index}{0%{transform:scale(var(--dsh-combo-pop-scale,1.2))}42%{transform:scale(.97)}100%{transform:scale(1)}}`)
+          list.push(`@keyframes dshcombo-pop-strong-${index}{0%{transform:scale(1.38) rotate(-3deg)}40%{transform:scale(.94) rotate(1deg)}72%{transform:scale(1.05)}100%{transform:scale(1)}}`)
+          list.push(`@keyframes dshcombo-shake-${index}{0%,100%{translate:0 0}20%{translate:calc(-1 * var(--dsh-combo-shake,3px)) 1px}40%{translate:var(--dsh-combo-shake,3px) -1px}60%{translate:calc(-.66 * var(--dsh-combo-shake,3px)) 0}80%{translate:calc(.33 * var(--dsh-combo-shake,3px)) 0}}`)
+          list.push(`@keyframes dshcombo-float-${index}{0%{transform:translateY(4px);opacity:0}15%{opacity:1}65%{opacity:1}100%{transform:translateY(-14px);opacity:0}}`)
+          list.push(`@keyframes dshcombo-spark-${index}{0%{opacity:0;transform:translate(0,0) scale(.5)}8%{opacity:1}60%{opacity:.85;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) scale(1)}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-fall)) scale(.3)}}`)
+          list.push(`@keyframes dshcombo-flames-${index}{0%{opacity:0;transform:translate(0,0) scale(.5)}12%{opacity:1}55%{opacity:.9}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) scale(.15) rotate(-20deg)}}`)
+          list.push(`@keyframes dshcombo-fireworks-${index}{0%{opacity:1;transform:translate(0,0) scale(.4)}45%{opacity:1;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) scale(1)}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-fall)) scale(.15)}}`)
+          list.push(`@keyframes dshcombo-rift-${index}{0%{opacity:0;transform:translate(0,0) rotate(0)}15%{opacity:1}100%{opacity:0;transform:translate(var(--dsh-combo-x),var(--dsh-combo-y)) rotate(var(--dsh-combo-spin)) scale(.1)}}`)
+          list.push(`@keyframes dshcombo-portal-${index}{0%{opacity:0;transform:scale(.25) rotate(-20deg)}25%{opacity:.9}100%{opacity:0;transform:scale(1.5) rotate(15deg)}}`)
+        }
+        list.push('[data-dsh-combo-preset-select]:focus-visible{outline:2px solid currentColor;outline-offset:2px}')
+        list.push('[data-dsh-combo-preset-select] option{background:var(--dsw-alias-bg-base,#202124);color:var(--dsw-alias-label-primary,#eee)}')
+        list.push('[data-dsh-combo-pin]:hover{opacity:1!important}')
+        list.push('[data-dsh-combo-pin]:focus-visible{opacity:1!important;outline:2px solid currentColor;outline-offset:3px}')
+        list.push('@media(max-width:480px){[data-dsh-combo-badge]{zoom:.8}}')
+        list.push('@media (prefers-reduced-motion:reduce){[data-dsh-combo],[data-dsh-combo] *:not([data-dsh-combo-bar]){animation:none!important;transition:none!important}[data-dsh-combo-burst]{display:none!important}[data-dsh-combo-vignette]{animation:none!important;transition:none!important}}')
+        return list.join('')
+      }, [])
+      return h('style', { 'data-dsh-combo-style': '' }, frames)
     }
 
     function ScreenVignette({ tier, enabled, streak }) {
@@ -4188,13 +4209,43 @@ const POP_TABS = [
           order: 50,
         }, (props) => h(ComboRoot, { ...props, sessions, uiSession })))
 
+        // Clean up audio engine and gesture listeners when plugin unloads.
+        if (typeof ctx.effect === 'function') {
+          ctx.effect(() => {
+            return () => {
+              if (audioEngine !== null && typeof audioEngine.close === 'function') {
+                try { audioEngine.close().catch?.(() => {}) } catch {}
+                audioEngine = null
+              }
+              if (typeof cleanupGesture === 'function') {
+                cleanupGesture()
+                cleanupGesture = null
+              }
+            }
+          }, 'dsh-combo: audio and gesture cleanup')
+        }
+
         // The dedicated configuration page. `configForms` is injected softly, so
         // a profile without the settings plugin keeps the HUD and its local
         // quick panel; `whileServed` waits until the Host actually serves this
         // row's namespace, which is what makes a write possible.
         ctx.inject(['configForms'], (settingsCtx) => {
           const form = settingsCtx.configForms.get(SETTINGS_NS)
-          globalConfigForm = form
+          if (form && typeof form.subscribe === 'function') {
+            const syncFromForm = () => {
+              const snap = typeof form.getSnapshot === 'function' ? form.getSnapshot() : null
+              if (snap && snap.value && typeof snap.value === 'object' && Object.keys(snap.value).length > 0) {
+                configCache = {
+                  revision: typeof snap.revision === 'number' ? snap.revision : 0,
+                  value: { ...CONFIG_DEFAULTS, ...snap.value },
+                  inflight: null,
+                }
+                for (const listener of configListeners) listener()
+              }
+            }
+            syncFromForm()
+            settingsCtx.effect(() => form.subscribe(syncFromForm), `${SETTINGS_NS}: config form sync`)
+          }
           settingsCtx.effect(() => settingsCtx.configForms.whileServed([SETTINGS_NS], () => settingsCtx.slots.inject(SETTINGS_SLOT, () => settingsCtx.slots.register({
             name: SETTINGS_SLOT,
             key: SETTINGS_NS,

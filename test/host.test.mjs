@@ -468,3 +468,12 @@ test('schemastery shim actually enforces types when strict schemas are used', ()
   const strictUnion = z.union(['a', 'b'])
   assert.throws(() => strictUnion.parse('c'), /does not match union/)
 })
+
+test('Config schema fields provide non-empty descriptions and valid defaults for DSH inspection', () => {
+  assert.ok(Config.arg, 'Config must be an object schema')
+  for (const [key, field] of Object.entries(Config.arg)) {
+    assert.ok(field.meta?.description, `Config field "${key}" must provide a description for Config.listConfigs`)
+    assert.notEqual(field.meta?.default, undefined, `Config field "${key}" must declare a default value`)
+    assert.equal(field.meta?.volatile, true, `Config field "${key}" must be declared volatile`)
+  }
+})
