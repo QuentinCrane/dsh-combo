@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">DSH Combo</title>
+  <rect width="128" height="128" rx="20" fill="#101013"/>
+  <g fill="#ff6200">
+    <path d="m5 67 30.5-7.5 3 4.3Zm-1 8.6 32-8.4-4.2 5.4Z"/>
+    <path d="M20.3 36h27.2l16 20.2L121 18.8 78 68l26 36.4H74.1L59.2 84.2l-15.5 20.3H11.1l34-38.5Z"/>
+  </g>
+  <path d="M24.7 32.3h26l14.1 19.3 19.9-19.1L124 15.6 78.1 66.2l27 32.9H77.7L61.6 77.6 43.8 99.1H15.9l32.5-34.8Z" fill="#f6fa08"/>
+</svg>
