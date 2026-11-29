@@ -170,7 +170,7 @@ test('apply() registers one projection unit and one config route', () => {
 
   assert.equal(units.length, 1)
   assert.equal(units[0].key, 'dshCombo')
-  assert.equal(units[0].stateVersion, 3)
+  assert.equal(units[0].stateVersion, 4)
   const configRoute = routes.find((route) => route.path === '/dsh-combo/config')
   assert.ok(configRoute, 'the config route is registered')
   assert.equal(configRoute.kind, 'exact')
@@ -223,7 +223,7 @@ test('a settings write reaches the live values without remounting', () => {
   const route = routes.find((entry) => entry.path === '/dsh-combo/config')
   const read = () => {
     let body = ''
-    route.handler({}, { writeHead: () => {}, end: (chunk) => { body = chunk } })
+    route.handler({ method: 'GET' }, { writeHead: () => {}, end: (chunk) => { body = chunk } }, { principal: { kind: 'owner' } })
     return JSON.parse(body).config
   }
   assert.equal(read().sound, false, 'the route starts from the row config')
@@ -276,10 +276,10 @@ test('the published config route serves the clamped config', () => {
   })
   let body = ''
   let head = null
-  routes.find((route) => route.path === '/dsh-combo/config').handler({}, {
+  routes.find((route) => route.path === '/dsh-combo/config').handler({ method: 'GET' }, {
     writeHead: (status, headers) => { head = { status, headers } },
     end: (chunk) => { body = chunk },
-  })
+  }, { principal: { kind: 'owner' } })
   const payload = JSON.parse(body)
   assert.equal(head.status, 200)
   assert.equal(head.headers['Cache-Control'], 'no-store')

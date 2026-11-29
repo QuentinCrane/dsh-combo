@@ -30,19 +30,17 @@
 import z from '@deepseek-ai/schemastery'
 import {
   CONFIG_DEFAULTS,
-  POSITIONS,
-  ANIMATIONS,
-  PRESETS,
-  COLOR_THEMES,
-  SOUND_THEMES,
-  COMBO_MODES,
 } from './src/presets.js'
 import {
   publicConfig,
   foldCombo,
   toComboView,
+  formatComboNumber,
   ComboStateSchema,
   ComboViewSchema,
+  plain,
+  normalizeToolNames,
+  projectionExpireMs,
 } from './src/state.js'
 
 export {
@@ -50,6 +48,7 @@ export {
   publicConfig,
   foldCombo,
   toComboView,
+  formatComboNumber,
   ComboStateSchema,
   ComboViewSchema,
 }
@@ -77,7 +76,7 @@ const CONFIG_REVISION = 7
 const boolField = (def, desc) => z.union([z.boolean(), z.string()]).default(def).description(desc).volatile()
 const numField = (def, desc) => z.union([z.number(), z.string()]).default(def).description(desc).volatile()
 const strField = (def, desc) => z.string().default(def).description(desc).volatile()
-const arrField = (def, desc) => z.union([z.array(z.string()), z.any()]).default(def).description(desc).volatile()
+const arrField = (def, desc) => z.array(z.string()).default(def).description(desc).volatile()
 
 export const Config = z.object({
   enabled: boolField(CONFIG_DEFAULTS.enabled, 'Toggle the combo HUD overlay display'),
@@ -118,7 +117,7 @@ export const Config = z.object({
   screenVignette: boolField(CONFIG_DEFAULTS.screenVignette, 'Enable immersive screen edge vignette glow at high combos'),
   recapCard: boolField(CONFIG_DEFAULTS.recapCard, 'Show turn summary recap card on combo completion'),
   showMilestones: boolField(CONFIG_DEFAULTS.showMilestones, 'Show milestone notifications (50x, 100x, etc.)'),
-  showCrit: boolField(CONFIG_DEFAULTS.showCrit, 'Enable critical hit visual and auditory flourishes'),
+  showCrit: boolField(CONFIG_DEFAULTS.showCrit, 'Highlight unusually large combo increments'),
 })
 
 export const name = PLUGIN_ID
@@ -136,22 +135,31 @@ export const inject = ['sessionProjections']
  * @param ctx - the plugin's Cordis context.
  * @param config - the resolved row config when the loader passes it.
  */
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
   // Volatile configuration is committed into the running references when a
   // settings write lands, so every read goes through the live values instead of
   // a snapshot frozen at apply time.
   const live = () => publicConfig(config ?? ctx.config)
+  let lastExcludeTools
+  let excluded = new Set()
 
   // One combo value per session, driven by the framework over committed events.
-  ctx.sessionProjections.register({
+  const registration = ctx.sessionProjections.register({
     key: PROJECTION_KEY,
-    stateVersion: 3,
+    stateVersion: 4,
     stateSchema: ComboStateSchema,
     init: () => ({ combo: 0, tool: '', lastThought: null, lastCallAt: 0, updatedAt: 0 }),
     apply: (state, event) => {
-      const cfg = live()
-      const excluded = new Set(cfg.excludeTools.map((tool) => String(tool).toLowerCase()))
-      return foldCombo(state, event, { excluded, expireMs: cfg.expireMs })
+      if (!['assistant/message', 'tool/call', 'turn/start', 'turn/end'].includes(event?.type)) return state
+      const raw = plain(config ?? ctx.config)
+      const excludeTools = plain(raw?.excludeTools)
+      // Volatile array writes publish a new value. Cache the normalized set
+      // between writes, while reading the live scoring options per event.
+      if (excludeTools !== lastExcludeTools) {
+        lastExcludeTools = excludeTools
+        excluded = new Set(normalizeToolNames(excludeTools))
+      }
+      return foldCombo(state, event, { excluded, expireMs: projectionExpireMs(raw?.expireMs) })
     },
     wire: { viewSchema: ComboViewSchema, view: toComboView },
   })
@@ -175,7 +183,19 @@ export function apply(ctx, config) {
     webCtx.effect(() => webCtx.webServer.register({
       kind: 'exact',
       path: CONFIG_ROUTE,
-      handler: (_req, res) => {
+      auth: 'required',
+      handler: (req, res, authorizedPeer) => {
+        const admission = authorizedPeer ? { peer: authorizedPeer } : ctx.get?.('connection')?.admit?.(req)
+        if (admission?.peer?.principal?.kind !== 'owner') {
+          res.writeHead(admission?.rejection ?? (admission?.peer ? 403 : 401), { 'Cache-Control': 'no-store' })
+          res.end()
+          return
+        }
+        if (req.method !== 'GET') {
+          res.writeHead(405, { Allow: 'GET', 'Cache-Control': 'no-store' })
+          res.end()
+          return
+        }
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -184,4 +204,5 @@ export function apply(ctx, config) {
       },
     }), `${PLUGIN_ID}: config route`)
   })
+  await registration
 }

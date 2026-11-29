@@ -50,7 +50,7 @@ dsh plugin --profile <profile> add link:/absolute/path/to/dsh-combo
 
 `dsh-combo` is designed to be configured effortlessly without manual file editing:
 
-1. **In-App Configuration Page (Recommended)**: Go to **Plugins** in the sidebar → select `dsh-combo` → **配置**. Changes save directly to your profile and apply live without page reloads or restarts.
+1. **In-App Configuration Page (Recommended)**: Open **Plugins → Combo HUD**. Edit Scoring, HUD appearance, Effects, and Sound, preview the draft, then choose **Save changes** to apply it to the current profile.
 2. **HUD Quick-Tune Popover**: Click the gear (⚙️) on the combo counter for instant per-browser tuning, theme previewing, and 1-click preset switching.
 3. **Profile Patch (`cordis.patch.yml`)**: Declare custom defaults in your profile's patch file.
 
@@ -95,7 +95,8 @@ dsh plugin --profile <profile> add link:/absolute/path/to/dsh-combo
 | **100–199** | Cosmic | Deep cosmic violet aura and glowing core |
 | **200–299** | Cyber | High-voltage cyber cyan luminescence |
 | **300–499** | Inferno | Blazing inferno crimson energy |
-| **500+** | Prismatic | Full-spectrum hyper prismatic rainbow overdrive |
+| **500–999,999** | Prismatic | Full-spectrum hyper prismatic overdrive |
+| **1,000,000+** | Rainbow | Tesla Rainbow Road animated flowing stream, metric letter abbreviations (1M×, 1.2M×, 1B×), and full-spectrum particle wash |
 
 > Pin your streak using the 📌 button to accumulate counts across turns!
 

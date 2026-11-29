@@ -45,7 +45,7 @@
   ],
   "scripts": {
     "test": "node --import ./test/register.mjs --test test/host.test.mjs test/client.test.mjs test/state.test.mjs test/contract.test.mjs",
-    "check": "node --check index.js client.js src/state.js src/presets.js src/audio.js test/contract.test.mjs test/state.test.mjs"
+    "check": "node --check index.js && node --check client.js && node --check src/state.js && node --check src/presets.js && node --check src/audio.js"
   },
   "keywords": [
     "dsh",
@@ -58,15 +58,15 @@
   "license": "MIT",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": "^0.2.0"
+    "dsh": "^0.2.2-rc.5 || ^0.2.3-alpha.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5",
-    "@deepseek-ai/schemastery": "~3.18.4"
+    "@deepseek-ai/cordis": "~4.1.0 || ~4.2.0-alpha.2",
+    "@deepseek-ai/schemastery": "~3.19.0 || ~3.20.0-alpha.2"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5",
-    "@deepseek-ai/schemastery": "~3.18.4"
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/schemastery": "~3.19.0"
   },
   "dsh": {
     "bundle": {
@@ -79,6 +79,7 @@
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-ui-session",
         "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
         "@deepseek-ai/dsh-client-locale"
       ]
     }

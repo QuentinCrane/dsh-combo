@@ -32,7 +32,7 @@ test('Host Contract: apply() registers projection unit conforming to ProjectionD
   const fiber = ctx.plugin(HostPlugin)
   assert.ok(registeredUnit, 'Host must register a projection unit with ctx.sessionProjections')
   assert.equal(registeredUnit.key, 'dshCombo')
-  assert.equal(registeredUnit.stateVersion, 3)
+  assert.equal(registeredUnit.stateVersion, 4)
 
   // Verify stateSchema contract
   assert.ok(typeof registeredUnit.stateSchema?.parse === 'function')

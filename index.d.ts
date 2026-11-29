@@ -77,7 +77,8 @@ export declare const Config: z.Object<any>
 export declare function publicConfig(cfg?: unknown): PublicConfig
 export declare function foldCombo(state: ComboState, event: unknown, options?: FoldComboOptions): ComboState
 export declare function toComboView(state: ComboState): ComboView
+export declare function formatComboNumber(score: number): string
 export declare const ComboStateSchema: { parse(value: unknown): ComboState }
 export declare const ComboViewSchema: { parse(value: unknown): ComboView }
 
-export declare function apply(ctx: Context, config?: Partial<PublicConfig>): void
+export declare function apply(ctx: Context, config?: Partial<PublicConfig>): Promise<void>

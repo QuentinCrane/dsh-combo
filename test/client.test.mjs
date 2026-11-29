@@ -123,22 +123,36 @@ function fakeForm(options = {}) {
   let snapshot = {
     status: options.status ?? 'ready',
     value: options.value ?? {},
-    base: options.value ?? {},
-    user: {},
+    base: options.base ?? options.value ?? {},
+    user: options.user ?? {},
     revision: options.revision ?? 1,
     writable: options.writable !== false,
     mode: 'host',
   }
   return {
     writes,
+    replace(next) {
+      snapshot = { ...snapshot, ...next }
+      for (const listener of listeners) listener()
+    },
     getSnapshot: () => snapshot,
     subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
     mutate: async (ops, revision) => {
       writes.push({ ops: structuredClone(ops), revision })
-      if (options.refuse === true) return false
+      if (options.refuse === true || revision !== snapshot.revision) return false
       const value = { ...snapshot.value }
-      for (const op of ops) if (op.op === 'set') value[op.path[0]] = op.value
-      snapshot = { ...snapshot, value, revision: (revision ?? snapshot.revision) + 1 }
+      const user = { ...snapshot.user }
+      for (const op of ops) {
+        const key = op.path[0]
+        if (op.op === 'set') {
+          user[key] = op.value
+          value[key] = op.value
+        } else {
+          delete user[key]
+          value[key] = snapshot.base[key]
+        }
+      }
+      snapshot = { ...snapshot, value, user, revision: (revision ?? snapshot.revision) + 1 }
       for (const listener of listeners) listener()
       return true
     },
@@ -204,6 +218,10 @@ function mountCombo(options = {}) {
           snapshot = { hasMore: false, revision: snapshot.revision + 1, change: { kind: 'append', entries: [entry] } }
           for (const fn of listeners) fn()
         },
+        appendBatch(entries) {
+          snapshot = { hasMore: false, revision: snapshot.revision + 1, change: { kind: 'append', entries } }
+          for (const fn of listeners) fn()
+        },
       })
     }
     return eventSources.get(sessionId)
@@ -244,7 +262,7 @@ function mountCombo(options = {}) {
   let factory = null
   const previousWindow = globalThis.window
   const previousFetch = globalThis.fetch
-  globalThis.window = { __ModuleLoader__: { load: (registration) => { factory = registration.factory } } }
+  globalThis.window = { ...(options.browserPacing ? { requestAnimationFrame() {} } : {}), __ModuleLoader__: { load: (registration) => { factory = registration.factory } } }
   globalThis.fetch = () => syncThenable(response({ revision: 2, config }))
   // A storage stand-in must outlive the mount that installed it: the test keeps
   // driving the HUD long after this function returns. Each mount therefore
@@ -317,6 +335,17 @@ const ownText = (node) => (node?.children ?? [])
 const nestedText = (node) => (node?.children ?? []).map(ownText).join('')
 
 const findAll = (mounted, predicate) => mounted.all().filter(predicate)
+const settingOf = (mounted, key) => mounted.find(node => node.attributes?.['data-dsh-combo-setting'] === key)
+const chooseSection = (mounted, id) => {
+  mounted.find(node => node.attributes?.['data-section'] === id).props.onClick()
+  mounted.update()
+}
+const openQuick = (mounted, section = 'appearance') => {
+  const gear = mounted.find(node => node.attributes?.['data-dsh-combo-settings'] !== undefined)
+  gear.props.onToggle({ currentTarget: { open: true } })
+  mounted.update()
+  chooseSection(mounted, section)
+}
 /** The root HUD container (fixed to a viewport corner), or undefined when hidden. */
 const hud = (mounted) => findAll(mounted, (node) => node.attributes?.['data-dsh-combo'] !== undefined)[0]
 /** The pill holding the number and the label. */
@@ -361,6 +390,7 @@ test('package.json declares the packages that provide those services', () => {
     '@deepseek-ai/dsh-api-session-controller',
     '@deepseek-ai/dsh-client-ui-session',
     '@deepseek-ai/dsh-client-ui-settings',
+    '@deepseek-ai/dsh-client-ui-plugin-manager',
     '@deepseek-ai/dsh-client-locale',
   ])
   assert.equal(manifest.dsh.client.platform, 'web')
@@ -370,7 +400,7 @@ test('package.json declares the packages that provide those services', () => {
   assert.equal(clientExport, './client.js')
   assert.equal(manifest.exports['./package.json'], './package.json')
   assert.equal(manifest.icon, './icon.svg', 'package root must declare top-level icon field')
-  assert.equal(manifest.engines?.dsh, '^0.2.0', 'manifest must declare engines.dsh for compatibility preflight')
+  assert.match(manifest.engines?.dsh, /0\.2\.2-rc\.5/, 'range admits the tested prerelease')
   assert.ok(manifest.peerDependencies['@deepseek-ai/cordis'], 'manifest must declare @deepseek-ai/cordis peer')
   assert.ok(manifest.peerDependencies['@deepseek-ai/schemastery'], 'manifest must declare @deepseek-ai/schemastery peer')
 })
@@ -455,7 +485,10 @@ test('motion names cycle through a bounded ring however long the run', async () 
   assert.equal(styles.length, 1)
   const sheet = styles[0].children.map((child) => child.value ?? '').join('')
   const names = new Set([...sheet.matchAll(/@keyframes ([a-z0-9-]+)/g)].map((match) => match[1]))
-  assert.equal(names.size, 73, 'nine bounded animation families plus one countdown')
+  assert.equal(names.size, 81, 'nine bounded animation families plus nine shared animations')
+  for (const name of ['slash-beam', 'cross-flash', 'aura-pulse', 'glitch-slice']) {
+    assert.ok(names.has(`dshcombo-${name}`), `the stylesheet defines the ${name} effect used by the HUD`)
+  }
   assert.match(badge(mounted).style.animation, /^dshcombo-pop-0/, 'score 40 wraps into the ring')
 })
 
@@ -788,6 +821,7 @@ test('the HUD panel carries the sound controls, and 试听 auditions while sound
     await settle()
     const setting = key => findAll(fixture.mounted, node => node.attributes?.['data-dsh-combo-setting'] === key)[0]
 
+    openQuick(fixture.mounted, 'sound')
     const preview = setting('soundPreview')
     assert.ok(preview, 'the panel offers a 试听 control')
     preview.props.onClick()
@@ -835,9 +869,12 @@ test('the configuration page writes through the Host form and drops the local ov
   const page = React.mount(React.createElement(fixture.settingsPage, { form }))
   const setting = key => page.all().filter(node => node.attributes?.['data-dsh-combo-setting'] === key)[0]
 
+  chooseSection(page, 'sound')
   assert.equal(setting('sound').props.checked, false, 'the page shows the served value')
   assert.equal(setting('soundFrom').props.value, 4)
   setting('sound').props.onChange({ target: { checked: true } })
+  assert.equal(form.writes.length, 0, 'editing keeps the change in the draft')
+  await settingOf(page, 'save').props.onClick()
   await settle()
   page.update()
 
@@ -865,9 +902,13 @@ test('the configuration page reports a refused write instead of pretending to sa
   const page = React.mount(React.createElement(fixture.settingsPage, { form }))
   const setting = key => page.all().filter(node => node.attributes?.['data-dsh-combo-setting'] === key)[0]
 
+  chooseSection(page, 'sound')
   setting('sound').props.onChange({ target: { checked: true } })
+  assert.equal(form.writes.length, 0, 'editing keeps the change in the draft')
+  await settingOf(page, 'save').props.onClick()
   await settle()
   page.update()
+  assert.equal(setting('sound').props.checked, true, 'the refused draft stays editable')
   const notice = page.all().filter(node => node.attributes?.['data-dsh-combo-notice'] !== undefined)[0]
   assert.equal(notice.attributes['data-dsh-combo-notice'], 'error')
 })
@@ -879,7 +920,8 @@ test('the configuration page splits the excluded-tool list into an array', async
   const page = React.mount(React.createElement(fixture.settingsPage, { form }))
   const setting = key => page.all().filter(node => node.attributes?.['data-dsh-combo-setting'] === key)[0]
 
-  setting('excludeTools').props.onChange({ target: { value: 'todo_write, bash  edit' } })
+  setting('excludeTools').props.onChange({ target: { value: 'todo_write, Bash，edit bash' } })
+  await settingOf(page, 'save').props.onClick()
   await settle()
   assert.deepEqual(form.writes.at(-1).ops, [{
     op: 'set',
@@ -888,38 +930,47 @@ test('the configuration page splits the excluded-tool list into an array', async
   }])
 })
 
-test('the configuration page and HUD panel settings are unified and never initially blank', async () => {
+test('profile and browser settings use shared categories without mounting inactive controls', async () => {
   const form = fakeForm({ value: { enabled: true, sound: false, soundTheme: 'blip', comboMode: 'hybrid' } })
   const fixture = mountCombo({ form, combo: { combo: 2, tool: 'read' } })
   await settle()
+
+  assert.equal(settingOf(fixture.mounted, 'sound'), undefined, 'closed quick panel mounts no controls')
+  openQuick(fixture.mounted, 'sound')
+  assert.ok(settingOf(fixture.mounted, 'sound'))
+  assert.equal(settingOf(fixture.mounted, 'excludeTools'), undefined, 'profile scoring is absent from quick tune')
+
+  const page = React.mount(React.createElement(fixture.settingsPage, { form }))
+  assert.ok(settingOf(page, 'enabled'))
+  assert.equal(settingOf(page, 'sound'), undefined, 'only the selected category mounts')
+  assert.ok(page.find(node => node.props?.className === 'dsh-combo-simulator'))
+  chooseSection(page, 'sound')
+  assert.ok(settingOf(page, 'sound'))
+  assert.ok(settingOf(page, 'enabled'), 'the page-wide HUD switch is available in every category')
+  assert.equal(settingOf(page, 'excludeTools'), undefined, 'inactive scoring controls stay unmounted')
+  settingOf(page, 'enabled').props.onChange({ target: { checked: false } })
+  chooseSection(page, 'appearance')
+  assert.equal(settingOf(page, 'enabled').props.checked, false, 'switch follows the draft across categories')
+  settingOf(page, 'discard').props.onClick()
+  assert.equal(settingOf(page, 'enabled').props.checked, true)
+  assert.equal(form.writes.length, 0)
+
+  const summary = React.mount(React.createElement(fixture.settingsPage, { form, view: 'summary' }))
+  assert.ok(summary.find(node => ownText(node).includes('连击计数')))
+})
+
+test('the standalone settings slot owns its styles and previews a selected score without editing the profile', () => {
+  const form = fakeForm({ writable: false })
+  const fixture = mountCombo({ form })
   const page = React.mount(React.createElement(fixture.settingsPage, { form }))
 
-  // Check initial active tab is 'basic' on configuration page and not blank
-  const activeNav = page.all().filter(node => node.type === 'button' && node.props?.className?.includes('dsh-combo-nav-item active'))
-  assert.equal(activeNav.length, 1)
-  assert.ok(activeNav[0].children.some(c => c.children?.some(cc => cc.value === '基础设置') || c.value === '基础设置'), 'configuration page initially activates 基础设置')
-
-  // Check HUD appearance panel has matching tab buttons
-  const hudTabs = findAll(fixture.mounted, node => node.type === 'button' && node.props?.className?.includes('dsh-combo-tab-btn'))
-  assert.ok(hudTabs.length >= 7, 'HUD settings panel carries the unified tabs')
-  const activeHudTab = hudTabs.filter(node => node.props?.className?.includes('active'))[0]
-  assert.ok(activeHudTab, 'HUD panel has active tab')
-
-  // Switching tab to 'sound' on config page
-  const soundNavBtn = page.all().filter(node => node.type === 'button' && node.children?.some(c => c.children?.some(cc => cc.value === '音效设置') || c.value === '音效设置'))[0]
-  assert.ok(soundNavBtn, 'found sound tab button')
-  soundNavBtn.props.onClick()
-  page.update()
-  const soundActive = page.all().filter(node => node.type === 'button' && node.props?.className?.includes('active'))[0]
-  assert.ok(soundActive, 'sound tab became active')
-
-  // Check view: 'summary' renders lightweight summary row without error
-  const summaryPage = React.mount(React.createElement(fixture.settingsPage, { form, view: 'summary' }))
-  assert.ok(summaryPage.all().some(node => ownText(node)?.includes('dsh-combo')), 'summary view renders plugin summary line')
-
-  // Check mini simulator exists on full page
-  const simulator = page.all().filter(node => node.props?.className === 'dsh-combo-simulator')[0]
-  assert.ok(simulator, 'configuration page embeds the live HUD mini simulator')
+  assert.ok(page.find(node => node.type === 'style' && node.attributes['data-dsh-combo-style'] !== undefined))
+  assert.equal(settingOf(page, 'enabled').props.disabled, true)
+  page.find(node => node.type === 'select' && node.props.value === 24).props.onChange({ target: { value: '1000000' } })
+  assert.ok(page.find(node => node.attributes?.['data-dsh-combo-badge'] === 'rainbow'))
+  assert.ok(page.find(node => ownText(node) === '1M'))
+  assert.equal(settingOf(page, 'save').props.disabled, true)
+  assert.equal(form.writes.length, 0)
 })
 
 test('config controls placement, the tool name and particles', async () => {
@@ -1037,6 +1088,7 @@ test('countdown refills on calls, retains its deadline on preset and appearance 
   mounted.update()
   assert.equal(bar().attributes['data-dsh-combo-timer-start'], at, 'preset preview must not refill the timer')
   const delay = bar().style.animationDelay
+  openQuick(mounted)
   setting('glow').props.onChange({ target: { value: '1.5' } })
   mounted.update()
   assert.equal(bar().style.animationDelay, delay, 'a running animation must not subtract elapsed time twice')
@@ -1067,16 +1119,18 @@ test('appearance settings persist and resetting restores host defaults', async (
   const fixture = mountCombo({ storage, combo: { combo: 7, tool: 'read' } })
   await settle()
   const setting = key => findAll(fixture.mounted, node => node.attributes?.['data-dsh-combo-setting'] === key)[0]
+  openQuick(fixture.mounted, 'effects')
   setting('particleCount').props.onChange({ target: { value: '32' } })
-  fixture.mounted.update()
-  setting('accentColor').props.onChange({ target: { value: '#ab1256' } })
+  chooseSection(fixture.mounted, 'appearance')
+  fixture.mounted.find(node => node.props?.['aria-label'] === '强调色').props.onChange({ target: { value: '#ab1256' } })
   fixture.mounted.update()
   const reload = mountCombo({ storage, combo: { combo: 7, tool: 'read' } })
   await settle()
   reload.comboFace.set({ combo: 8, tool: 'read' }); reload.mounted.update()
   assert.equal(sparks(reload.mounted).length, 32)
   assert.equal(sparks(reload.mounted)[1].style.background, '#ab1256')
-  const reset = findAll(reload.mounted, node => node.type === 'button' && ownText(node) === '恢复默认设置')[0]
+  openQuick(reload.mounted)
+  const reset = reload.mounted.find(node => node.type === 'button' && ownText(node) === '清除本地调整')
   reset.props.onClick(); reload.mounted.update()
   reload.comboFace.set({ combo: 9, tool: 'read' }); reload.mounted.update()
   assert.equal(sparks(reload.mounted).length, 10)
@@ -1420,49 +1474,79 @@ test('color themes dynamically alter badge and progress bar palette', async () =
   }
 })
 
-test('expireMs provides explicit infinite option, formatted labels, and quick presets', async () => {
+test('idle reset presets remain a draft until saving to the profile', async () => {
   const form = fakeForm({ value: { expireMs: 0 } })
   const fixture = mountCombo({ form, combo: { combo: 10, tool: 'read' } })
   await settle()
-
-  // 1. Full configuration page displays "无限 (永不清零)" when expireMs is 0
   const page = React.mount(React.createElement(fixture.settingsPage, { form }))
-  const expireSetting = page.all().filter(node => node.attributes?.['data-dsh-combo-setting'] === 'expireMs')[0]
-  assert.ok(expireSetting, 'expireMs slider exists on settings page')
-  assert.equal(expireSetting.props.value, 0)
-  assert.ok(page.all().some(node => ownText(node)?.includes('无限 (永不清零)')), 'full page displays "无限 (永不清零)"')
+  assert.equal(settingOf(page, 'expireMs').props.value, 0)
+  assert.equal(settingOf(page, 'expireMs').props['aria-valuetext'], '随回合重置')
+  page.find(node => node.attributes?.['data-idle-preset'] === 10000).props.onClick()
+  assert.equal(form.writes.length, 0)
+  await settingOf(page, 'save').props.onClick()
+  assert.deepEqual(form.writes.at(-1).ops, [{ op: 'set', path: ['expireMs'], value: 10000 }])
+})
 
-  // 2. Preset buttons exist on page
-  const preset10s = page.all().filter(node => node.type === 'button' && ownText(node) === '10 秒')[0]
-  assert.ok(preset10s, '10s preset button exists on config page')
-  preset10s.props.onClick({ preventDefault: () => {}, stopPropagation: () => {} })
-  await settle()
-  assert.deepEqual(form.writes.at(-1).ops, [{ op: 'set', path: ['expireMs'], value: 10000 }], 'clicking 10s sets expireMs to 10000')
-
-  // 3. Quick tune popup allows saving expireMs and displays "无限"
+test('a refused reset retains settings and browser overrides for retry', async () => {
   const storage = fakeStorage()
-  const hudFixture = mountCombo({ storage, config: { expireMs: 0 }, combo: { combo: 8, tool: 'read' } })
+  storage.setItem('dsh-combo:preset', 'slash')
+  const form = fakeForm({ value: { preset: 'aura' }, base: { preset: 'particles' }, user: { preset: 'aura' }, refuse: true })
+  const fixture = mountCombo({ form, storage })
+  const page = React.mount(React.createElement(fixture.settingsPage, { form }))
+  settingOf(page, 'resetAll').props.onClick()
+  await settingOf(page, 'save').props.onClick()
+  assert.deepEqual(form.writes[0].ops, [{ op: 'unset', path: ['preset'] }])
+  assert.equal(storage.getItem('dsh-combo:preset'), 'slash')
+  assert.equal(form.getSnapshot().value.preset, 'aura')
+  assert.equal(settingOf(page, 'save').props.disabled, false)
+  assert.ok(page.find(node => node.attributes?.['data-dsh-combo-notice'] === 'error'))
+})
+
+test('a revision conflict keeps the draft and fences its retry against the new revision', async () => {
+  const form = fakeForm({ value: { enabled: true, excludeTools: [] }, revision: 7 })
+  const { settingsPage } = mountCombo({ form })
+  const page = React.mount(React.createElement(settingsPage, { form }))
+  settingOf(page, 'excludeTools').props.onChange({ target: { value: 'Read' } })
+  form.replace({ value: { enabled: false, excludeTools: [] }, revision: 8 })
+  await settingOf(page, 'save').props.onClick()
+  assert.ok(page.find(node => node.attributes?.['data-dsh-combo-notice'] === 'error'))
+  assert.equal(settingOf(page, 'excludeTools').props.value, 'Read')
+  await settingOf(page, 'save').props.onClick()
+  assert.deepEqual(form.writes.map((write) => write.revision), [7, 8])
+  assert.deepEqual(form.getSnapshot().value, { enabled: false, excludeTools: ['read'] })
+})
+
+test('token-only feedback settles at turn end and cannot carry into the next session', async () => {
+  const { mounted, eventSource, current } = mountCombo({ config: { comboMode: 'tokens', pinPromptMs: 0 } })
   await settle()
-  const hudExpire = findAll(hudFixture.mounted, node => node.attributes?.['data-dsh-combo-setting'] === 'expireMs')[0]
-  assert.ok(hudExpire, 'expireMs slider exists in quick tune')
-  assert.ok(findAll(hudFixture.mounted, node => ownText(node) === '无限').length > 0, 'quick tune displays "无限"')
+  eventSource.append({ type: 'transient', event: { type: 'assistant/live-chunk', time: Date.now(),
+    data: { chunk: { type: 'text-delta', text: 'live test stream' } },
+  } })
+  mounted.update()
+  assert.ok(hud(mounted))
+  eventSource.append({ type: 'durable', event: { type: 'turn/end', time: Date.now(), data: {} } })
+  mounted.update()
+  assert.equal(hud(mounted), undefined)
+  current.activate('other')
+  mounted.update()
+  assert.equal(hud(mounted), undefined)
+})
 
-  // Clicking 5s preset in quick tune
-  const quick5s = findAll(hudFixture.mounted, node => node.type === 'button' && ownText(node) === '5s')[0]
-  assert.ok(quick5s, '5s preset exists in quick tune')
-  quick5s.props.onClick({ preventDefault: () => {}, stopPropagation: () => {} })
-  hudFixture.mounted.update()
-  const savedAppearance = JSON.parse(storage.getItem('dsh-combo:appearance'))
-  assert.equal(savedAppearance.expireMs, 5000, 'quick tune saves expireMs into local storage')
-
-  // 4. Countdown bar tooltip reflects infinite vs timed countdown
-  const barInfinite = findAll(fixture.mounted, node => node.attributes?.['data-dsh-combo-bar'] !== undefined)[0]
-  assert.ok(barInfinite.props.title.includes('无限模式'), 'tooltip states infinite mode when expireMs is 0')
-
-  const timedFixture = mountCombo({ config: { expireMs: 15000 }, combo: { combo: 5, tool: 'read' } })
-  await settle()
-  const barTimed = findAll(timedFixture.mounted, node => node.attributes?.['data-dsh-combo-bar'] !== undefined)[0]
-  assert.ok(barTimed.props.title.includes('15 秒'), 'tooltip states active countdown duration when expireMs > 0')
+test('reduced motion avoids mounting the particle burst and leaves the count visible', async () => {
+  const previous = globalThis.matchMedia
+  globalThis.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
+  try {
+    const { mounted, comboFace } = mountCombo({ config: { animation: 'strong' } })
+    await settle()
+    comboFace.set({ combo: 16, tool: 'read' })
+    mounted.update()
+    assert.equal(hud(mounted).attributes['data-dsh-combo-score'], '16')
+    assert.equal(badge(mounted).style.animation, 'none')
+    assert.equal(burst(mounted).length, 0)
+  } finally {
+    if (previous) globalThis.matchMedia = previous
+    else delete globalThis.matchMedia
+  }
 })
 
 test('switching sound theme preserves active combo count', async () => {
@@ -1473,18 +1557,9 @@ test('switching sound theme preserves active combo count', async () => {
   assert.equal(hud(fixture.mounted).attributes['data-dsh-combo-score'], '15', 'initial combo is 15')
 
   // Switch sound theme via quick tune
-  const soundThemeSelector = findAll(fixture.mounted, node => node.attributes?.['data-dsh-combo-setting'] === 'soundTheme')[0]
-  if (soundThemeSelector) {
-    soundThemeSelector.props.onChange({ target: { value: 'keyboard' } })
-    fixture.mounted.update()
-  } else {
-    // Or via sound card click
-    const keyboardCard = findAll(fixture.mounted, node => ownText(node)?.includes('机械轴音'))[0]
-    if (keyboardCard) {
-      keyboardCard.props.onClick()
-      fixture.mounted.update()
-    }
-  }
+  openQuick(fixture.mounted, 'sound')
+  settingOf(fixture.mounted, 'soundTheme').props.onChange({ target: { value: 'keyboard' } })
+  fixture.mounted.update()
 
   assert.equal(hud(fixture.mounted).attributes['data-dsh-combo-score'], '15', 'combo remains 15 after switching sound theme')
 
@@ -1819,34 +1894,201 @@ test('subagent retain reference is safely released if parent resets before retai
   assert.equal(hud(mounted), undefined, 'events after cancelled retain must not attach')
 })
 
-test('client binds to ctx.locale and localizes UI when locale service is present', () => {
-  let boundNamespace = null
-  const registeredDicts = {}
-  const mockLocale = {
-    register: (ns, lang, dict) => {
-      registeredDicts[`${ns}:${lang}`] = dict
-    },
-    bind: (ns) => {
-      boundNamespace = ns
-      return (key) => (registeredDicts[`${ns}:en`]?.[key] ?? key)
-    },
-  }
-
+test('client registers localized strings as an owned effect and declares its slot locale', () => {
+  let dictionary
+  let unregister = 0
+  const effects = []
+  const registrations = []
   const { module } = mountCombo()
   module.apply({
     sessions: {},
     uiSession: { adapter: { current: null } },
-    slots: { inject: () => {}, register: () => {} },
+    slots: { inject: (_slot, callback) => callback(), register: options => registrations.push(options) },
     inject: (services, callback) => {
-      if (services.includes('locale')) {
-        callback({ locale: mockLocale })
-      }
+      if (services.includes('locale')) callback({
+        effect: (setup) => effects.push(setup()),
+        locale: { register: (namespace, dict) => {
+          assert.equal(namespace, 'dsh-combo')
+          dictionary = dict
+          return () => { unregister += 1 }
+        } },
+      })
     },
   })
+  assert.equal(registrations[0].locale, 'dsh-combo')
+  assert.equal(dictionary.en['ui.thinking'], 'Thinking')
+  assert.equal(dictionary.zh['ui.thinking'], '思考')
+  assert.equal(dictionary.en.openFull, 'Open combo settings')
+  effects[0]()
+  assert.equal(unregister, 1)
+})
 
-  assert.equal(boundNamespace, 'dsh-combo')
-  assert.ok(registeredDicts['dsh-combo:zh'], 'must register Chinese dictionary')
-  assert.ok(registeredDicts['dsh-combo:en'], 'must register English dictionary')
-  assert.equal(registeredDicts['dsh-combo:en']['ui.thinking'], 'Thinking')
-  assert.equal(registeredDicts['dsh-combo:zh']['ui.thinking'], '思考')
+test('combos >= 1M render metric abbreviation, rainbow tier, and cycling rainbow styles', async () => {
+  const { mounted, comboFace } = mountCombo({ combo: { combo: 999999, tool: '思考' } })
+  await settle()
+  comboFace.set({ combo: 1000000, tool: '思考' })
+  mounted.update()
+
+  const root = hud(mounted)
+  assert.equal(root.attributes['data-dsh-combo'], 'rainbow', 'combo 1,000,000 activates rainbow tier')
+  assert.equal(root.attributes['data-dsh-combo-score'], '1000000')
+  assert.equal(nestedText(badge(mounted)), '1M×', '1,000,000 displays as 1M×')
+
+  const number = badge(mounted).children[0]
+  assert.ok(number.style.backgroundImage?.includes('linear-gradient'), 'number uses rainbow gradient')
+  assert.ok(number.style.animation?.includes('dshcombo-rainbow'), 'number has rainbow cycling animation')
+
+  const bar = findAll(mounted, (node) => node.attributes?.['data-dsh-combo-bar'] !== undefined)[0]
+  assert.ok(bar.style.background?.includes('linear-gradient'), 'countdown bar uses rainbow gradient')
+  assert.ok(bar.style.animation?.includes('dshcombo-rainbow'), 'bar has rainbow animation')
+
+  // Check 1.5M and 2B
+  comboFace.set({ combo: 1500000, tool: '思考' })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '1.5M×')
+
+  comboFace.set({ combo: 2000000000, tool: '思考' })
+  mounted.update()
+  assert.equal(nestedText(badge(mounted)), '2B×')
+})
+
+test('browser pacing settles pending tokens when a chunk and turn end are batched', async () => {
+  const { mounted, eventSource } = mountCombo({ browserPacing: true, config: { comboMode: 'tokens', recapCard: true } })
+  await settle()
+  React.batch(() => eventSource.appendBatch([
+    { event: { type: 'assistant/live-chunk', time: 1000, data: { chunk: { type: 'text-delta', text: Array(32).fill('word').join(' ') } } } },
+    { event: { type: 'turn/end', time: 1001 } },
+  ]))
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '32')
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-ghost'], 'true')
+  assert.ok(findAll(mounted, node => node.attributes?.['data-dsh-combo-recap'] !== undefined)[0])
+  pinButton(mounted).props.onClick()
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '32', 'pin keeps the complete finished run')
+})
+
+test('a pinned paced run settles once even if the host projection arrives later', async () => {
+  const { mounted, eventSource, comboFace } = mountCombo({ browserPacing: true })
+  await settle()
+  eventSource.append({ event: { type: 'tool/call', time: 1000, data: { name: 'read' } } })
+  comboFace.set({ combo: 1, tool: 'read', changedAt: 1000 })
+  pinButton(mounted).props.onClick()
+  React.batch(() => eventSource.appendBatch([
+    { event: { type: 'assistant/live-chunk', time: 1001, data: { chunk: { type: 'text-delta', text: Array(32).fill('word').join(' ') } } } },
+    { event: { type: 'turn/end', time: 1002 } },
+  ]))
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '33')
+  comboFace.set({ combo: 0, tool: '', changedAt: 1000 })
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '33', 'late host reset does not settle twice')
+})
+
+test('child projection updates render, and completed children stay excluded across parent turns and session switches', async () => {
+  const { mounted, eventSource, current, list } = mountCombo({ config: { pinPromptMs: 0 } })
+  await settle()
+  const snapshots = (childCombo, newChild = false) => ({
+    ids: ['session-1', 'child-old', ...(newChild ? ['child-new'] : [])],
+    byId: { 'session-1': { id: 'session-1' }, 'child-old': { parentId: 'session-1' }, ...(newChild ? { 'child-new': { parentId: 'session-1' } } : {}) },
+    projectionsBySession: { 'session-1': { values: { subagentCatalog: [{ id: 'child-old', mode: 'one-shot', createdAt: 1000 }, ...(newChild ? [{ id: 'child-new', mode: 'one-shot', createdAt: 1800 }] : [])] } }, 'child-old': { values: { dshCombo: { combo: childCombo, tool: 'read', changedAt: 1000 } } }, ...(newChild ? { 'child-new': { values: { dshCombo: { combo: 3, tool: 'bash', changedAt: 2000 } } } } : {}) },
+  })
+  list.set(snapshots(7))
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '7', 'list updates render without unrelated events')
+  eventSource.append({ event: { type: 'turn/start', time: 1500 } })
+  assert.equal(hud(mounted), undefined)
+  current.activate('session-2')
+  assert.equal(hud(mounted), undefined)
+  current.activate('session-1')
+  assert.equal(hud(mounted), undefined, 'old child stays excluded after switching back')
+  list.set(snapshots(7, true))
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '3', 'new child still contributes in the current turn')
+  const late = snapshots(7, true)
+  late.byId['child-delayed'] = { parentId: 'session-1' }
+  late.projectionsBySession['session-1'].values.subagentCatalog.push({ id: 'child-delayed', mode: 'one-shot', createdAt: 1000 })
+  late.projectionsBySession['child-delayed'] = { values: { dshCombo: { combo: 9, tool: 'old', changedAt: 1200 } } }
+  list.set(late)
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '3', 'a delayed old snapshot is excluded by its timestamp')
+})
+
+test('catalog creation time rejects a late old child even when its activity is newer than the parent turn', async () => {
+  const { mounted, eventSource, eventSourceOf, list } = mountCombo({ config: { pinPromptMs: 0 } })
+  await settle()
+  eventSource.append({ event: { type: 'turn/start', time: 1500 } })
+  const oldProjection = { values: { dshCombo: { combo: 9, tool: 'old', changedAt: 2000 } } }
+  list.set({ ids: [], byId: { old: { parentId: 'session-1' } }, projectionsBySession: { old: oldProjection } })
+  assert.equal(hud(mounted), undefined, 'wait for the catalog before accepting an unclassified child')
+  const oldSource = eventSourceOf('old')
+  list.set({
+    ids: [], byId: { old: { parentId: 'session-1' }, fresh: { parentId: 'session-1' } },
+    projectionsBySession: {
+      'session-1': { values: { subagentCatalog: [
+        { id: 'old', mode: 'one-shot', createdAt: 1000 },
+        { id: 'fresh', mode: 'one-shot', createdAt: 1800 },
+      ] } },
+      old: oldProjection,
+      fresh: { values: { dshCombo: { combo: 3, tool: 'new', changedAt: 2000 } } },
+    },
+  })
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '3')
+  oldSource.append({ event: { type: 'tool/call', time: 2100, data: { name: 'old-tool' } } })
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '3', 'a late catalog also detaches the old event source')
+})
+
+test('send_message re-enables a known continuable child by name without inheriting its old projection', async () => {
+  const { mounted, eventSource, eventSourceOf, list } = mountCombo({ config: { comboMode: 'hybrid', excludeTools: ['send_message'], pinPromptMs: 0 } })
+  await settle()
+  const snap = (count, changedAt) => ({ ids: [], byId: { child: { parentId: 'session-1' } }, projectionsBySession: {
+    'session-1': { values: { subagentCatalog: [{ id: 'child', mode: 'continuable', name: 'worker', label: 'Worker', createdAt: 1000 }] } },
+    child: { values: { dshCombo: { combo: count, tool: 'old', changedAt } } },
+  } })
+  list.set(snap(8, 1200))
+  eventSource.append({ event: { type: 'turn/start', time: 1500 } })
+  eventSource.append({ event: { type: 'tool/call', time: 1600, data: { name: 'send_message', arguments: '{"agent":"worker","message":"continue"}' } } })
+  assert.equal(hud(mounted), undefined, 'the old run is not inherited after resuming')
+  eventSourceOf('child').append({ event: { type: 'assistant/live-chunk', time: 1700, data: { chunk: { type: 'text-delta', text: 'new work' } } } })
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '2', 'resumed child contributes current output')
+})
+
+test('send_message re-enables a known continuable child by session id', async () => {
+  const { mounted, eventSource, eventSourceOf, list } = mountCombo({ config: { comboMode: 'hybrid', excludeTools: ['send_message'], pinPromptMs: 0 } })
+  await settle()
+  list.set({ ids: [], byId: { child: { parentId: 'session-1' } }, projectionsBySession: {
+    'session-1': { values: { subagentCatalog: [{ id: 'child', mode: 'continuable', name: 'worker', label: 'Worker', createdAt: 1000 }] } },
+    child: { values: { dshCombo: { combo: 8, tool: 'old', changedAt: 1200 } } },
+  } })
+  eventSource.append({ event: { type: 'turn/start', time: 1500 } })
+  eventSource.append({ event: { type: 'tool/call', time: 1600, data: { name: 'send_message', arguments: '{"agent":"child","message":"continue"}' } } })
+  eventSourceOf('child').append({ event: { type: 'assistant/live-chunk', time: 1700, data: { chunk: { type: 'text-delta', text: 'continued' } } } })
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '1')
+})
+
+test('stream updates reuse the child catalog index and list changes rebuild it', async () => {
+  let catalogReads = 0
+  const byId = {}
+  const projectionsBySession = {}
+  const catalog = []
+  for (let index = 0; index < 80; index += 1) {
+    const id = `perf-child-${index}`
+    const child = { mode: 'one-shot', createdAt: 2000 }
+    Object.defineProperty(child, 'id', { enumerable: true, get: () => { catalogReads += 1; return id } })
+    catalog.push(child)
+    byId[id] = { parentId: 'session-1' }
+    projectionsBySession[id] = { values: { dshCombo: { combo: 1, tool: 'read', changedAt: 2000 } } }
+  }
+  projectionsBySession['session-1'] = { values: { subagentCatalog: catalog } }
+  const { mounted, eventSource, list } = mountCombo({ listSnapshot: { ids: [], byId, projectionsBySession } })
+  await settle()
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '80')
+  catalogReads = 0
+  for (let index = 0; index < 10; index += 1) {
+    eventSource.append({ event: { type: 'assistant/live-chunk', time: 3000 + index, data: { chunk: { type: 'text-delta', text: 'x' } } } })
+  }
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '80')
+  assert.ok(catalogReads <= 80, `stream updates should not repeatedly scan the unchanged catalog (read ${catalogReads} ids)`)
+
+  const nextCatalog = [...catalog, { id: 'new-child', mode: 'one-shot', createdAt: 2000 }]
+  const nextById = { ...byId, 'new-child': { parentId: 'session-1' } }
+  const nextProjections = { ...projectionsBySession,
+    'session-1': { values: { subagentCatalog: nextCatalog } },
+    'new-child': { values: { dshCombo: { combo: 1, tool: 'read', changedAt: 2000 } } },
+  }
+  list.set({ ids: [], byId: nextById, projectionsBySession: nextProjections })
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '81', 'a changed catalog and list take effect immediately')
 })

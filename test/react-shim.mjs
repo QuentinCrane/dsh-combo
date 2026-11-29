@@ -20,6 +20,7 @@ let current = null
 let rerender = () => {}
 let rendering = false
 let queued = false
+let batching = false
 /**
  * Bumped by every `mount`. A hook closure born in an earlier generation (a
  * timer that outlived the mount that scheduled it) must not write into the
@@ -77,11 +78,20 @@ function carried(index) {
 export const __store = () => store.map((entry) => (entry && typeof entry === 'object' && 'current' in entry ? '<ref>' : entry?.deps !== undefined ? '<effect d=' + JSON.stringify(entry.deps) + '>' : entry))
 
 function requestRender() {
-  if (rendering) {
+  if (rendering || batching) {
     queued = true
     return
   }
   rerender()
+}
+
+/** Coalesce state updates in one callback, as React does for an event batch. */
+export function batch(callback) {
+  batching = true
+  try { callback() } finally {
+    batching = false
+    if (queued) rerender()
+  }
 }
 
 export function useState(initial) {

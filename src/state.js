@@ -15,10 +15,13 @@ import {
   SOUND_THEMES,
   POSITIONS,
   TIERS,
+  formatComboNumber,
   MAX_EXPIRE_MS,
   MAX_PIN_PROMPT_MS,
   MAX_SOUND_FROM,
 } from './presets.js'
+
+export { formatComboNumber } from './presets.js'
 
 const NO_EXCLUSIONS = new Set()
 
@@ -38,6 +41,15 @@ export function clampNumber(value, fallback, min, max) {
   const parsed = Number(value)
   if (!Number.isFinite(parsed)) return fallback
   return Math.min(Math.max(parsed, min), max)
+}
+
+export function projectionExpireMs(value) {
+  return Math.round(clampNumber(plain(value), CONFIG_DEFAULTS.expireMs, 0, MAX_EXPIRE_MS))
+}
+
+export function normalizeToolNames(value) {
+  if (!Array.isArray(value)) return CONFIG_DEFAULTS.excludeTools
+  return [...new Set(value.filter((name) => typeof name === 'string').map((name) => name.trim().toLowerCase()).filter(Boolean))]
 }
 
 /**
@@ -172,7 +184,8 @@ export function publicConfig(cfg) {
     showToolName: raw.showToolName !== false && raw.showToolName !== 'false',
     animation: ANIMATIONS.includes(raw.animation) ? raw.animation : CONFIG_DEFAULTS.animation,
     particles: raw.particles !== false && raw.particles !== 'false',
-    preset: PRESETS.includes(raw.preset) ? raw.preset : (LEGACY_PRESETS[raw.preset] ?? CONFIG_DEFAULTS.preset),
+    preset: PRESETS.includes(raw.preset) ? raw.preset
+      : (Object.hasOwn(LEGACY_PRESETS, raw.preset) ? LEGACY_PRESETS[raw.preset] : CONFIG_DEFAULTS.preset),
     colorTheme: COLOR_THEMES.includes(raw.colorTheme) ? raw.colorTheme : CONFIG_DEFAULTS.colorTheme,
     powerThreshold: Math.round(clampNumber(raw.powerThreshold, CONFIG_DEFAULTS.powerThreshold, 0, 1000)),
     effectFrequency: Math.round(clampNumber(raw.effectFrequency, CONFIG_DEFAULTS.effectFrequency, 1, 20)),
@@ -183,7 +196,7 @@ export function publicConfig(cfg) {
     offsetX: clampNumber(raw.offsetX, CONFIG_DEFAULTS.offsetX, 0, 240),
     offsetY: clampNumber(raw.offsetY, CONFIG_DEFAULTS.offsetY, 0, 240),
     barHeight: clampNumber(raw.barHeight, CONFIG_DEFAULTS.barHeight, 2, 16),
-    particleCount: clampNumber(raw.particleCount, CONFIG_DEFAULTS.particleCount, 0, 80),
+    particleCount: Math.round(clampNumber(raw.particleCount, CONFIG_DEFAULTS.particleCount, 0, 80)),
     particleSize: clampNumber(raw.particleSize, CONFIG_DEFAULTS.particleSize, 1, 12),
     particleSpread: clampNumber(raw.particleSpread, CONFIG_DEFAULTS.particleSpread, 0.25, 2),
     effectDurationMs: clampNumber(raw.effectDurationMs, CONFIG_DEFAULTS.effectDurationMs, 200, 2500),
@@ -193,13 +206,13 @@ export function publicConfig(cfg) {
     showGain: raw.showGain !== false && raw.showGain !== 'false',
     showTimer: raw.showTimer !== false && raw.showTimer !== 'false',
     position: POSITIONS.includes(raw.position) ? raw.position : CONFIG_DEFAULTS.position,
-    excludeTools: Array.isArray(raw.excludeTools) ? raw.excludeTools.slice() : [],
-    expireMs: clampNumber(raw.expireMs, CONFIG_DEFAULTS.expireMs, 0, MAX_EXPIRE_MS),
+    excludeTools: normalizeToolNames(raw.excludeTools),
+    expireMs: projectionExpireMs(raw.expireMs),
     sound: raw.sound === true || raw.sound === 'true',
     soundTheme: SOUND_THEMES.includes(raw.soundTheme) ? raw.soundTheme : CONFIG_DEFAULTS.soundTheme,
     soundVolume: clampNumber(raw.soundVolume, CONFIG_DEFAULTS.soundVolume, 0, 1),
-    soundFrom: clampNumber(raw.soundFrom, CONFIG_DEFAULTS.soundFrom, 0, MAX_SOUND_FROM),
-    pinPromptMs: clampNumber(raw.pinPromptMs, CONFIG_DEFAULTS.pinPromptMs, 0, MAX_PIN_PROMPT_MS),
+    soundFrom: Math.round(clampNumber(raw.soundFrom, CONFIG_DEFAULTS.soundFrom, 0, MAX_SOUND_FROM)),
+    pinPromptMs: Math.round(clampNumber(raw.pinPromptMs, CONFIG_DEFAULTS.pinPromptMs, 0, MAX_PIN_PROMPT_MS)),
     screenVignette: raw.screenVignette === true || raw.screenVignette === 'true',
     recapCard: raw.recapCard === true || raw.recapCard === 'true',
     showMilestones: raw.showMilestones === true || raw.showMilestones === 'true',

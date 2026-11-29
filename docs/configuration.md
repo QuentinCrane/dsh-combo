@@ -11,18 +11,18 @@
 ### 1. In the Web / Desktop GUI (Recommended)
 
 1. Open **Plugins** in the sidebar.
-2. Select the `dsh-combo` bundle and navigate to the **配置 (Configuration)** section.
-3. Every setting — including visual presets, color themes, sound effects, volume, and thresholds — is available across organized tabs.
-4. Saving commits directly to the profile row config and applies immediately with **no restart and no page refresh**.
-5. Use the built-in mini HUD simulator and **试听 (Audition)** button to test adjustments in real time.
+2. Select **Combo HUD** and find **Combo settings**.
+3. Settings are grouped into **Scoring**, **HUD appearance**, **Effects**, and **Sound**.
+4. Changes stay in a draft until **Save changes** writes them to the profile. **Reset to profile defaults** stages a return to inherited values.
+5. Use the simulator, **Preview on screen**, or **Audition** before saving.
 
 ### 2. HUD Quick-Tune Popover
 
 Click the gear icon (⚙️) next to the floating combo counter to open the on-screen quick-tune popover:
 - Allows immediate, per-browser tuning stored in `localStorage`.
-- Includes a 1-click preset bar for instant theme changes.
+- The HUD preset selector and the Effects section apply visual presets in the current browser.
 - Saving a setting from the main Plugins configuration page clears local overrides for that key.
-- **恢复默认设置 (Reset Defaults)** clears all local overrides and restores configured profile defaults.
+- **Clear browser overrides** uses the saved profile values again.
 
 ### 3. Profile Patch (`cordis.patch.yml`)
 

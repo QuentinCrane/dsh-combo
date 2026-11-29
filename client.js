@@ -2,8 +2,8 @@
  * dsh-combo — Client half (browser bundle).
  *
  * Registers one decoration into the root-scoped `shell.overlay` slot and paints
- * the live combo counter. It reads the Host's combo projection value and never
- * folds session events itself.
+ * the live combo counter. It combines the committed Host projection with
+ * presentation-only streaming feedback for the active session.
  *
  * Three features live here rather than on the Host, by design:
  *   - `pin`: keeping a combo across turns is a display-level streak. The Host
@@ -34,7 +34,75 @@ window.__ModuleLoader__.load({
     const CUSTOM_STORAGE_KEY = 'dsh-combo:appearance'
     const PRESET_STORAGE_KEY = 'dsh-combo:preset'
 
-    let globalTranslate = null
+    /**
+     * One line-icon vocabulary for every settings surface, drawn in
+     * `currentColor` so it follows the theme instead of each platform's emoji
+     * font. Shapes: p = stroked path, o = stroked circle, c = filled circle,
+     * r = stroked rect, f = filled rect (24×24 grid).
+     */
+    const GLYPHS = {
+      basic: [['p', 'M4 15a8 8 0 0 1 16 0'], ['p', 'M12 15l4.2-4.2'], ['c', 12, 15, 1.4], ['p', 'M6.5 19h11']],
+      effects: [['p', 'M12 3.5 13.8 9 19.5 10.5 13.8 12 12 17.5 10.2 12 4.5 10.5 10.2 9Z'], ['p', 'M18.5 16v4M16.5 18h4']],
+      appearance: [['p', 'M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.7-1 1.2-1.9-.6-1.1 0-2.3 1.3-2.3h2a4 4 0 0 0 4-4c0-4.9-3.8-8.8-8.5-8.8Z'], ['c', 7.8, 11, 1.1], ['c', 10.3, 7.3, 1.1], ['c', 14.8, 7.6, 1.1]],
+      sound: [['p', 'M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3']],
+      display: [['r', 3, 4.5, 18, 12, 2.5], ['p', 'M8.5 20h7M12 16.5V20']],
+      advanced: [['p', 'M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1'], ['o', 15, 7, 2], ['o', 9, 12, 2], ['o', 17, 17, 2]],
+      about: [['o', 12, 12, 8.5], ['p', 'M12 11v5.5'], ['c', 12, 7.8, 1.1]],
+      all: [['p', 'M9 6.5h11M9 12h11M9 17.5h11'], ['c', 4.8, 6.5, 1.2], ['c', 4.8, 12, 1.2], ['c', 4.8, 17.5, 1.2]],
+      hybrid: [['p', 'M13.5 3 5.5 13.5h6L10.5 21l8-10.5h-6Z']],
+      tokens: [['p', 'M4 7.5V5h11v2.5M9.5 5v14M7.5 19h4'], ['p', 'M18 9v10M16 9h4M16 19h4']],
+      tools: [['p', 'M14.6 6.4a4 4 0 0 0-5.3 5.3L4 17l3 3 5.3-5.3a4 4 0 0 0 5.3-5.3l-2.5 2.5-2.3-.6-.6-2.3Z']],
+      particles: [['c', 12, 12, 2.2], ['c', 6, 7, 1.3], ['c', 18, 6.5, 1.1], ['c', 5, 16.5, 1.1], ['c', 18.5, 17, 1.5], ['c', 12, 4, .9], ['c', 12, 20, 1]],
+      fireworks: [['p', 'M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.5 2.5M15.9 15.9l2.5 2.5M18.4 5.6l-2.5 2.5M8.1 15.9l-2.5 2.5'], ['c', 12, 12, 1.6]],
+      slash: [['p', 'M4.5 19.5 19.5 4.5'], ['p', 'M10 20 20 10'], ['p', 'M4 14 14 4']],
+      aura: [['p', 'M12 3c1.2 3.2 5.5 5.2 5.5 10.2a5.5 5.5 0 0 1-11 0c0-2.2 1-3.8 2.2-4.8 0 2 .9 3.2 2.1 3.2 0-3.1-.9-5.3 1.2-8.6Z']],
+      glitch: [['p', 'M4 6.5h9M15.5 6.5H20M4 12h4M10.5 12H20M4 17.5h12M18.5 17.5H20']],
+      blip: [['p', 'M6.5 16v-4.5a5.5 5.5 0 0 1 11 0V16l1.8 2H4.7Z'], ['p', 'M10 21h4']],
+      keyboard: [['r', 3, 6.5, 18, 11, 2.5], ['p', 'M7 10.5h.01M10.3 10.5h.01M13.7 10.5h.01M17 10.5h.01M7.5 14h9']],
+      bubble: [['o', 9.5, 14, 5], ['o', 17, 7.5, 3], ['p', 'M7.5 12.2a2.5 2.5 0 0 1 2-1.2']],
+      arcade: [['r', 3, 8.5, 18, 9, 4.5], ['p', 'M7.5 11v4M5.5 13h4'], ['c', 15.5, 12, 1.1], ['c', 17.8, 14.2, 1.1]],
+      laser: [['p', 'M3 12h12M3 7.5h6M3 16.5h6'], ['p', 'M16 8.5 20.5 12 16 15.5']],
+      melodic: [['p', 'M9 18V6.2L19 4v11.8'], ['o', 7, 18, 2.2], ['o', 17, 15.8, 2.2]],
+      play: [['p', 'M8 5.5v13l10.5-6.5Z']],
+      plus: [['p', 'M12 5v14M5 12h14']],
+      reset: [['p', 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3'], ['p', 'M4.5 4.5v4h4']],
+      check: [['p', 'M5 12.5 10 17.5 19.5 7']],
+      alert: [['p', 'M12 4 2.8 19.5h18.4Z'], ['p', 'M12 10v4'], ['c', 12, 16.8, 1]],
+      rainbow: [['p', 'M3 18a9 9 0 0 1 18 0'], ['p', 'M7 18a5 5 0 0 1 10 0']],
+      'top-left': [['r', 3, 4.5, 18, 15, 2.5], ['f', 5.5, 7, 5.5, 3.5, 1]],
+      'top-right': [['r', 3, 4.5, 18, 15, 2.5], ['f', 13, 7, 5.5, 3.5, 1]],
+      'bottom-left': [['r', 3, 4.5, 18, 15, 2.5], ['f', 5.5, 13.5, 5.5, 3.5, 1]],
+      'bottom-right': [['r', 3, 4.5, 18, 15, 2.5], ['f', 13, 13.5, 5.5, 3.5, 1]],
+    }
+
+    function ComboGlyph({ name, size = 16, strokeWidth = 1.8 }) {
+      const shapes = GLYPHS[name] ?? GLYPHS.effects
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        focusable: 'false',
+        style: { display: 'block', flexShrink: 0 },
+      }, shapes.map(([kind, ...args], index) => {
+        if (kind === 'p') return h('path', { key: index, d: args[0] })
+        if (kind === 'o') return h('circle', { key: index, cx: args[0], cy: args[1], r: args[2] })
+        if (kind === 'c') return h('circle', { key: index, cx: args[0], cy: args[1], r: args[2], fill: 'currentColor', stroke: 'none' })
+        if (kind === 'r') return h('rect', { key: index, x: args[0], y: args[1], width: args[2], height: args[3], rx: args[4] })
+        return h('rect', { key: index, x: args[0], y: args[1], width: args[2], height: args[3], rx: args[4], fill: 'currentColor', stroke: 'none', opacity: .85 })
+      }))
+    }
+
+    /** A button label with a leading glyph: keeps icon and text on one baseline. */
+    function glyphLabel(name, text, size = 14) {
+      return [h(ComboGlyph, { key: 'glyph', name, size }), h('span', { key: 'text' }, text)]
+    }
+
     const zhDict = {
       'ui.thinking': '思考',
       'ui.output': '输出',
@@ -119,15 +187,6 @@ window.__ModuleLoader__.load({
       'ui.status.error': 'Save failed, reloaded current values',
     }
 
-    function t(key, fallback) {
-      if (typeof globalTranslate === 'function') {
-        try {
-          const res = globalTranslate(key)
-          if (res && res !== key) return res
-        } catch {}
-      }
-      return zhDict[key] ?? fallback ?? key
-    }
     const PRESETS = {
       particles: '晶莹粒子',
       fireworks: '绚烂烟花',
@@ -226,8 +285,26 @@ window.__ModuleLoader__.load({
     /** A one-call "combo" is not worth offering to keep. */
     const GHOST_MIN = 2
 
+    /**
+     * Format large combo counts with metric letter abbreviations (M, B)
+     * so counters reaching into millions do not render unwieldy digit strings.
+     */
+    function formatComboNumber(score) {
+      if (typeof score !== 'number' || !Number.isFinite(score)) return String(score ?? 0)
+      if (score >= 1_000_000_000) {
+        const val = (score / 1_000_000_000).toFixed(2).replace(/\.0+$|(\.[0-9]*[1-9])0+$/, '$1')
+        return `${val}B`
+      }
+      if (score >= 1_000_000) {
+        const val = (score / 1_000_000).toFixed(2).replace(/\.0+$|(\.[0-9]*[1-9])0+$/, '$1')
+        return `${val}M`
+      }
+      return String(score)
+    }
+
     /** Combo Milestone achievements */
     const COMBO_MILESTONES = [
+      { at: 1000000, title: '🌈 特斯拉彩虹极光 (TESLA RAINBOW)', desc: '百万神级连击！彩虹之路全面开启' },
       { at: 500, title: '🌌 奇点爆发 (SINGULARITY)', desc: '宇宙算力汇聚于此' },
       { at: 300, title: '⚡ 赛博通神 (CYBER GOD)', desc: '思维与电路完全同频' },
       { at: 200, title: '🔥 超限过载 (OVERDRIVE)', desc: '突破一切算力极壁' },
@@ -266,6 +343,7 @@ window.__ModuleLoader__.load({
       showGain: true,
       showTimer: true,
       position: 'top-right',
+      excludeTools: [],
       expireMs: 0,
       sound: false,
       soundTheme: 'blip',
@@ -280,12 +358,25 @@ window.__ModuleLoader__.load({
 
 
     // Only known, bounded presentation settings may come from local storage.
-    const CUSTOM_RANGES = {"tokensPerCombo": [1, 100], "powerThreshold": [0,1000], "effectFrequency": [1,20], "shakeIntensity": [0,12], "timerMs": [1000, 60000], "expireMs": [0, 600000], "pinPromptMs": [0, 60000], "scale": [0.5, 2], "offsetX": [0, 240], "offsetY": [0, 240], "barHeight": [2, 16], "particleCount": [0, 80], "particleSize": [1, 12], "particleSpread": [0.25, 2], "effectDurationMs": [200, 2500], "glow": [0, 2], "soundVolume": [0, 1], "soundFrom": [0, 1000]}
+    const CUSTOM_RANGES = {
+      tokensPerCombo: [1, 100], powerThreshold: [0, 1000], effectFrequency: [1, 20],
+      shakeIntensity: [0, 12], timerMs: [1000, 60000], expireMs: [0, 600000],
+      pinPromptMs: [0, 60000], scale: [0.5, 2], offsetX: [0, 240], offsetY: [0, 240],
+      barHeight: [2, 16], particleCount: [0, 80], particleSize: [1, 12],
+      particleSpread: [0.25, 2], effectDurationMs: [200, 2500],
+      glow: [0, 2], soundVolume: [0, 1], soundFrom: [0, 1000],
+    }
+    const INTEGER_FIELDS = new Set([
+      'particleCount', 'effectFrequency', 'powerThreshold', 'soundFrom',
+      'tokensPerCombo', 'expireMs', 'pinPromptMs',
+    ])
     function cleanAppearance(raw) {
       const out = {}
       if (!raw || typeof raw !== 'object') return out
       for (const [key, [min, max]] of Object.entries(CUSTOM_RANGES)) {
-        if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) out[key] = ['particleCount', 'effectFrequency', 'powerThreshold', 'soundFrom', 'tokensPerCombo', 'expireMs', 'pinPromptMs'].includes(key) ? Math.round(Math.max(min, Math.min(max, raw[key]))) : Math.max(min, Math.min(max, raw[key]))
+        if (typeof raw[key] !== 'number' || !Number.isFinite(raw[key])) continue
+        const bounded = Math.max(min, Math.min(max, raw[key]))
+        out[key] = INTEGER_FIELDS.has(key) ? Math.round(bounded) : bounded
       }
       for (const key of ['accentColor', 'numberColor']) {
         if (raw[key] === '' || (typeof raw[key] === 'string' && /^#[0-9a-f]{6}$/i.test(raw[key]))) out[key] = raw[key]
@@ -322,7 +413,10 @@ window.__ModuleLoader__.load({
     /** The local quick-tune overrides, cleaned on the way in. */
     function readAppearance() {
       try {
-        return cleanAppearance(JSON.parse(storageGet(CUSTOM_STORAGE_KEY)))
+        const appearance = cleanAppearance(JSON.parse(storageGet(CUSTOM_STORAGE_KEY)))
+        const legacyPreset = storageGet(PRESET_STORAGE_KEY)
+        if (appearance.preset === undefined && Object.hasOwn(PRESETS, legacyPreset)) appearance.preset = legacyPreset
+        return appearance
       } catch {
         return {}
       }
@@ -339,68 +433,55 @@ window.__ModuleLoader__.load({
         }
       }
       if (!changed) return
-      storageSet(CUSTOM_STORAGE_KEY, JSON.stringify(stored))
+      if (keys.includes('preset')) storageRemove(PRESET_STORAGE_KEY)
+      if (Object.keys(stored).length > 0) storageSet(CUSTOM_STORAGE_KEY, JSON.stringify(stored))
+      else storageRemove(CUSTOM_STORAGE_KEY)
       for (const listener of overrideListeners) listener()
     }
 
     // ---------------------------------------------------------------------
-    // Config: fetched once per page, keyed by the Host's revision.
+    // The settings mirror owns accepted values when it serves the row.
     // ---------------------------------------------------------------------
-    let configCache = { revision: -1, value: CONFIG_DEFAULTS, inflight: null }
+    let configValue = CONFIG_DEFAULTS
+    let formReady = false
+    let formLoading = false
+    let fetchStarted = false
+    let configGeneration = 0
     const configListeners = new Set()
 
     function readConfig() {
-      if (configCache.revision >= 0 || configCache.inflight !== null) return
-      const pending = fetch(CONFIG_URL, { headers: { accept: 'application/json' } })
-      configCache = { ...configCache, inflight: pending }
-      pending
+      if (formReady || formLoading || fetchStarted) return
+      fetchStarted = true
+      const generation = configGeneration
+      fetch(CONFIG_URL, { headers: { accept: 'application/json' } })
         .then((response) => (response.ok ? response.json() : null))
         .then((payload) => {
-          if (payload && typeof payload === 'object' && payload.config) {
-            configCache = {
-              revision: typeof payload.revision === 'number' ? payload.revision : 0,
-              value: { ...CONFIG_DEFAULTS, ...payload.config },
-              inflight: null,
-            }
-          } else {
-            configCache = { ...configCache, revision: 0, inflight: null }
-          }
+          if (generation !== configGeneration || formReady || !payload?.config) return
+          publishConfig(payload.config)
         })
-        .catch(() => {
-          configCache = { ...configCache, revision: 0, inflight: null }
-        })
-        .finally(() => {
-          for (const listener of configListeners) listener()
-        })
+        .catch(() => {})
     }
 
-    /** Test-only: drop the memoized config so one bundle instance can serve many cases. */
+    function publishConfig(raw) {
+      configValue = pageConfig(raw)
+      for (const listener of configListeners) listener()
+    }
+
     function resetConfigCacheForTests() {
-      configCache = { revision: -1, value: CONFIG_DEFAULTS, inflight: null }
+      configGeneration += 1
+      fetchStarted = false
+      formReady = false
+      formLoading = false
+      configValue = CONFIG_DEFAULTS
     }
 
-    /**
-     * Re-read the Host config after a settings write. The route serves the live
-     * values, so this is what makes a saved setting visible in the HUD without
-     * reloading the page.
-     */
-    function refreshConfig() {
-      configCache = { revision: -1, value: configCache.value, inflight: null }
+    function subscribeConfig(listener) {
+      configListeners.add(listener)
       readConfig()
+      return () => configListeners.delete(listener)
     }
 
-    function useConfig() {
-      const snapshot = useSyncExternalStore(
-        (listener) => {
-          configListeners.add(listener)
-          readConfig()
-          return () => configListeners.delete(listener)
-        },
-        () => configCache,
-        () => configCache,
-      )
-      return snapshot.value
-    }
+    const readConfigValue = () => configValue
 
     // ---------------------------------------------------------------------
     // Pin storage: the kept streak is remembered per session, and degrades to
@@ -588,7 +669,7 @@ window.__ModuleLoader__.load({
           osc.stop(stopTime)
         }
 
-        const tierPitch = { calm: 330, warm: 392, hot: 440, blaze: 523.25 }[tier] ?? 330
+        const tierPitch = { calm: 330, warm: 392, hot: 440, blaze: 523.25, rainbow: 659.25 }[tier] ?? 330
 
         if (theme === 'keyboard') {
           // Mechanical switch: sharp tactile click + solid bottom-out thock + micro-clack
@@ -596,7 +677,7 @@ window.__ModuleLoader__.load({
           const oscClick = context.createOscillator()
           const gainClick = context.createGain()
           oscClick.type = 'triangle'
-          const clickFreq = 3400 + (tier === 'blaze' ? 600 : tier === 'hot' ? 400 : tier === 'warm' ? 200 : 0)
+          const clickFreq = 3400 + (tier === 'rainbow' ? 800 : tier === 'blaze' ? 600 : tier === 'hot' ? 400 : tier === 'warm' ? 200 : 0)
           oscClick.frequency.setValueAtTime(clickFreq, now)
           oscClick.frequency.exponentialRampToValueAtTime(1200, now + 0.015)
           gainClick.gain.setValueAtTime(0.0001, now)
@@ -608,7 +689,7 @@ window.__ModuleLoader__.load({
           const oscThock = context.createOscillator()
           const gainThock = context.createGain()
           oscThock.type = 'sine'
-          const baseThock = { calm: 240, warm: 270, hot: 310, blaze: 360 }[tier] ?? 240
+          const baseThock = { calm: 240, warm: 270, hot: 310, blaze: 360, rainbow: 420 }[tier] ?? 240
           oscThock.frequency.setValueAtTime(baseThock, now)
           oscThock.frequency.exponentialRampToValueAtTime(baseThock * 0.55, now + 0.038)
           gainThock.gain.setValueAtTime(0.0001, now)
@@ -802,23 +883,6 @@ window.__ModuleLoader__.load({
       // active binding; Session Controller owns the projection observable.
       // Include the binding in the memo key so a same-id Session generation
       // replacement still resolves a fresh face.
-      const face = useMemo(() => {
-        if (sessionId === undefined || typeof sessions?.binding !== 'function') return undefined
-        try {
-          return sessions.binding(sessionId)?.session?.projections?.faceOf(PROJECTION_KEY)
-        } catch {
-          return undefined
-        }
-      }, [sessions, sessionId, binding])
-
-      const value = useSyncExternalStore(
-        face ? face.subscribe : NO_SUBSCRIBE,
-        face ? face.getSnapshot : NO_SNAPSHOT,
-        face ? face.getSnapshot : NO_SNAPSHOT,
-      )
-      const view = typeof value?.combo === 'number' ? value : EMPTY_COMBO
-
-      // Stream token tracking:
       const sessionBinding = useMemo(() => {
         if (sessionId === undefined || typeof sessions?.binding !== 'function') return undefined
         try {
@@ -828,13 +892,76 @@ window.__ModuleLoader__.load({
         }
       }, [sessions, sessionId, binding])
 
+      const face = useMemo(() => sessionBinding?.session?.projections?.faceOf?.(PROJECTION_KEY), [sessionBinding])
+      const value = useSyncExternalStore(
+        face ? face.subscribe : NO_SUBSCRIBE,
+        face ? face.getSnapshot : NO_SNAPSHOT,
+        face ? face.getSnapshot : NO_SNAPSHOT,
+      )
+      const view = typeof value?.combo === 'number' ? value : EMPTY_COMBO
+      const viewRef = useRef(view)
+      viewRef.current = view
+      const staleView = useRef(null)
       const eventSource = sessionBinding?.eventSource || sessionBinding?.session?.eventSource
+      const listSource = useMemo(() => {
+        const list = sessions?.list
+        return list && typeof list.subscribe === 'function' && typeof list.getSnapshot === 'function'
+          ? { subscribe: (listener) => list.subscribe(listener), getSnapshot: () => list.getSnapshot() }
+          : { subscribe: NO_SUBSCRIBE, getSnapshot: NO_SNAPSHOT }
+      }, [sessions?.list])
+      const listSnapshot = useSyncExternalStore(listSource.subscribe, listSource.getSnapshot, listSource.getSnapshot)
+      // The list is immutable between publications, while stream hits can
+      // rerender many times per publication. Index it once, not once per child
+      // on every hit. Keep the first row, matching Array.find semantics.
+      const catalogIndexRef = useRef({ catalog: undefined, index: new Map() })
+      const childRows = useMemo(() => Object.entries(listSnapshot?.byId || {})
+        .filter(([id, entry]) => id !== sessionId && entry?.parentId === sessionId), [listSnapshot?.byId, sessionId])
+      const catalogEntry = (id, snapshot) => {
+        const rows = snapshot?.projectionsBySession?.[sessionId]?.values?.subagentCatalog
+        if (!Array.isArray(rows)) return undefined
+        if (rows !== catalogIndexRef.current.catalog) {
+          const index = new Map()
+          for (const item of rows) {
+            const key = item?.id
+            if (!index.has(key)) index.set(key, item)
+          }
+          catalogIndexRef.current = { catalog: rows, index }
+        }
+        return catalogIndexRef.current.index.get(id)
+      }
+      const childEpochs = useRef(new Map())
+      if (!childEpochs.current.has(sessionId)) childEpochs.current.set(sessionId, { blocked: new Set(), allowed: new Set(), resumedAt: new Map(), cutoff: 0 })
+      const childEpoch = { current: childEpochs.current.get(sessionId) }
+      const childAwaitingCatalog = (id, snapshot) => {
+        if (childEpoch.current.cutoff <= 0 || childEpoch.current.allowed.has(id)) return false
+        return catalogEntry(id, snapshot) === undefined
+      }
+      const staleChildInSnapshot = (id, snapshot) => {
+        if (childEpoch.current.allowed.has(id)) return false
+        const createdAt = catalogEntry(id, snapshot)?.createdAt
+        if (childEpoch.current.cutoff > 0 && typeof createdAt === 'number' && createdAt > 0) {
+          // Catalog creation time is immutable; activity time can advance after
+          // the parent has already moved on to a later turn.
+          if (createdAt < childEpoch.current.cutoff) return true
+          if (createdAt > childEpoch.current.cutoff) return false
+        }
+        const entry = snapshot?.byId?.[id]
+        const projection = snapshot?.projectionsBySession?.[id]?.values?.[PROJECTION_KEY] ?? entry?.projectionValues?.[PROJECTION_KEY]
+        const changedAt = projection?.changedAt
+        return childEpoch.current.cutoff > 0 && typeof changedAt === 'number' && changedAt > 0 && changedAt <= childEpoch.current.cutoff
+      }
+      const viewSession = useRef(sessionId)
+      if (viewSession.current !== sessionId) {
+        viewSession.current = sessionId
+        staleView.current = null
+      }
 
       const [streamState, setStreamState] = useState(() => ({
         sessionId,
         combo: 0,
         tool: '',
         changedAt: 0,
+        completed: [],
       }))
 
       const streamRef = useRef({
@@ -843,6 +970,8 @@ window.__ModuleLoader__.load({
         tool: '',
         changedAt: 0,
         remainder: 0,
+        completed: [],
+        nextCompletion: 0,
       })
 
       const excludedTools = useMemo(() => {
@@ -879,8 +1008,10 @@ window.__ModuleLoader__.load({
             changedAt: 0,
             remainder: 0,
             pending: 0,
+            completed: [],
+            nextCompletion: 0,
           }
-          setStreamState({ sessionId, combo: 0, tool: '', changedAt: 0 })
+          setStreamState({ sessionId, combo: 0, tool: '', changedAt: 0, completed: [] })
         } else {
           streamRef.current.sessionId = sessionId
         }
@@ -891,16 +1022,16 @@ window.__ModuleLoader__.load({
 
         let paceTimer = null
         const activeChildren = new Map()
+        let lastCatalog
+        let lastSummaries
 
         const flush = () => {
           const curr = streamRef.current
           if (curr.sessionId === sessionId) {
-            setStreamState({
-              sessionId,
-              combo: curr.combo,
-              tool: curr.tool,
-              changedAt: curr.changedAt,
-            })
+            const { combo, tool, changedAt, completed } = curr
+            setStreamState((previous) => previous.sessionId === sessionId && previous.combo === combo &&
+              previous.tool === tool && previous.changedAt === changedAt && previous.completed === completed
+              ? previous : { sessionId, combo, tool, changedAt, completed })
           }
         }
 
@@ -913,9 +1044,9 @@ window.__ModuleLoader__.load({
             curr.pending -= step
             curr.combo += step
             flush()
-            if (curr.pending > 0) {
-              paceTimer = setTimeout(stepPace, 40)
-            }
+            // Keep one cooldown even after a one-token delta, so the next
+            // packet can join the queue without restarting a render per token.
+            paceTimer = setTimeout(stepPace, 40)
           }
         }
 
@@ -936,8 +1067,15 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const trackChild = (childId, label) => {
-          if (!childId || childId === sessionId || activeChildren.has(childId)) return
+        const trackChild = (childId, label, explicit = false) => {
+          if (explicit) {
+            childEpoch.current.blocked.delete(childId)
+            childEpoch.current.allowed.add(childId)
+          }
+          if (!childId || childId === sessionId || activeChildren.has(childId) || childEpoch.current.blocked.has(childId)) return
+          const snapshot = sessions?.list?.getSnapshot?.()
+          if (!explicit && staleChildInSnapshot(childId, snapshot)) childEpoch.current.blocked.add(childId)
+          if (!explicit && (childEpoch.current.blocked.has(childId) || childAwaitingCatalog(childId, snapshot))) return
           const opts = optionsRef.current
           if (opts.includeSubagents === false) return
 
@@ -1004,18 +1142,30 @@ window.__ModuleLoader__.load({
           if (opts.includeSubagents === false) return
           if (!sessions?.list || typeof sessions.list.getSnapshot !== 'function') return
           const snap = sessions.list.getSnapshot()
+          for (const [id, child] of activeChildren) {
+            if (childEpoch.current.blocked.has(id) || staleChildInSnapshot(id, snap)) {
+              childEpoch.current.blocked.add(id)
+              child.dispose()
+              activeChildren.delete(id)
+            }
+          }
           const byId = snap?.byId || {}
+          const catalog = snap?.projectionsBySession?.[sessionId]?.values?.subagentCatalog
+          if (Array.isArray(catalog)) {
+            if (catalog === lastCatalog) return
+            lastCatalog = catalog
+            for (const item of catalog) {
+              if (item?.id && item.id !== sessionId && item.mode !== 'external') {
+                trackChild(item.id, item.label)
+              }
+            }
+            return
+          }
+          if (byId === lastSummaries) return
+          lastSummaries = byId
           for (const [id, entry] of Object.entries(byId)) {
             if (entry?.parentId === sessionId && id !== sessionId) {
               trackChild(id, entry.title || entry.displayTitle || entry.label)
-            }
-          }
-          const catalog = snap?.projectionsBySession?.[sessionId]?.values?.subagentCatalog
-          if (Array.isArray(catalog)) {
-            for (const item of catalog) {
-              if (item?.id && item.id !== sessionId) {
-                trackChild(item.id, item.label)
-              }
             }
           }
         }
@@ -1023,7 +1173,8 @@ window.__ModuleLoader__.load({
         const handleEntry = (entry, childContext = null) => {
           if (!entry || typeof entry !== 'object') return
           const event = entry.event
-          if (!event || typeof event !== 'object') return
+          if (!event || typeof event !== 'object' || event.ignorable === true) return
+          if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') return
           const ref = streamRef.current
           if (ref.sessionId !== sessionId) return
           const opts = optionsRef.current
@@ -1033,8 +1184,6 @@ window.__ModuleLoader__.load({
 
           // Child turn boundaries do not reset the parent's combo
           if (isChild && (event.type === 'turn/start' || event.type === 'turn/end')) {
-            ref.changedAt = typeof event.time === 'number' ? event.time : Date.now()
-            flush()
             return
           }
 
@@ -1069,6 +1218,19 @@ window.__ModuleLoader__.load({
               }
             }
           } else if (event.type === 'tool/call') {
+            if (event.data?.name === 'send_message' && typeof event.data.arguments === 'string') {
+              try {
+                const target = JSON.parse(event.data.arguments)?.agent
+                const catalog = sessions?.list?.getSnapshot?.()?.projectionsBySession?.[sessionId]?.values?.subagentCatalog
+                const child = Array.isArray(catalog) && typeof target === 'string'
+                  ? catalog.find((item) => item?.mode === 'continuable' && (item.id === target || item.name === target))
+                  : undefined
+                if (child) {
+                  childEpoch.current.resumedAt.set(child.id, typeof event.time === 'number' ? event.time : Date.now())
+                  trackChild(child.id, child.label, true)
+                }
+              } catch { /* Invalid or incomplete tool arguments do not identify a child. */ }
+            }
             if (opts.comboMode === 'tokens') return
             const name = typeof event.data?.name === 'string' ? event.data.name : ''
             if (!opts.excludedTools.has(name.toLowerCase())) {
@@ -1084,7 +1246,26 @@ window.__ModuleLoader__.load({
               ref.changedAt = at
               flush()
             }
-          } else if (event.type === 'turn/start') {
+          } else if (event.type === 'turn/start' || event.type === 'turn/end') {
+            childEpoch.current.allowed.clear()
+            childEpoch.current.resumedAt.clear()
+            if (typeof event.time === 'number' && Number.isFinite(event.time) && event.time > 0) {
+              childEpoch.current.cutoff = Math.max(childEpoch.current.cutoff, event.time)
+            }
+            if (viewRef.current.combo > 0) {
+              staleView.current = { sessionId, combo: viewRef.current.combo, changedAt: viewRef.current.changedAt }
+            }
+            const finished = ref.combo + (ref.pending || 0)
+            if (finished > 0) {
+              ref.completed = [...ref.completed, { id: ++ref.nextCompletion, score: finished, tool: ref.tool }]
+            }
+            const list = sessions?.list?.getSnapshot?.()
+            for (const id of activeChildren.keys()) childEpoch.current.blocked.add(id)
+            for (const [id, item] of Object.entries(list?.byId || {})) {
+              if (item?.parentId === sessionId) childEpoch.current.blocked.add(id)
+            }
+            const catalog = list?.projectionsBySession?.[sessionId]?.values?.subagentCatalog
+            if (Array.isArray(catalog)) for (const item of catalog) if (item?.id) childEpoch.current.blocked.add(item.id)
             ref.combo = 0
             ref.tool = ''
             ref.remainder = 0
@@ -1097,16 +1278,16 @@ window.__ModuleLoader__.load({
               sub.dispose()
             }
             activeChildren.clear()
+            lastCatalog = undefined
+            lastSummaries = undefined
             ref.changedAt = typeof event.time === 'number' ? event.time : Date.now()
             flush()
-          } else if (event.type === 'turn/end') {
-            ref.changedAt = typeof event.time === 'number' ? event.time : Date.now()
-            flush()
+            if (event.type === 'turn/start') scanChildren()
           } else if (event.type === 'subagent/catalog') {
             const childId = event.data?.childId
             const label = event.data?.label
             if (childId && childId !== sessionId) {
-              trackChild(childId, label)
+              trackChild(childId, label, true)
             }
           }
         }
@@ -1121,9 +1302,9 @@ window.__ModuleLoader__.load({
           }
         })
 
-        scanChildren()
+        if (includeSubagents) scanChildren()
         let unsubList = null
-        if (sessions?.list && typeof sessions.list.subscribe === 'function') {
+        if (includeSubagents && sessions?.list && typeof sessions.list.subscribe === 'function') {
           unsubList = sessions.list.subscribe(scanChildren)
         }
 
@@ -1143,30 +1324,33 @@ window.__ModuleLoader__.load({
           }
           activeChildren.clear()
         }
-      }, [eventSource, sessionId])
+      }, [eventSource, sessionId, includeSubagents])
 
       let childProjectionsCombo = 0
-      if (includeSubagents && sessions?.list && typeof sessions.list.getSnapshot === 'function') {
-        const snap = sessions.list.getSnapshot()
-        const byId = snap?.byId || {}
+      if (includeSubagents && listSnapshot) {
+        const snap = listSnapshot
         const projections = snap?.projectionsBySession || {}
-        for (const [id, entry] of Object.entries(byId)) {
-          if (entry?.parentId === sessionId && id !== sessionId) {
-            const childDsh = projections[id]?.values?.[PROJECTION_KEY]
-            if (typeof childDsh?.combo === 'number' && childDsh.combo > 0) {
+        for (const [id, entry] of childRows) {
+          if (!childEpoch.current.blocked.has(id) && staleChildInSnapshot(id, snap)) childEpoch.current.blocked.add(id)
+          if (!childEpoch.current.blocked.has(id) && !childAwaitingCatalog(id, snap)) {
+            const childDsh = projections[id]?.values?.[PROJECTION_KEY] ?? entry.projectionValues?.[PROJECTION_KEY]
+            const resumedAt = childEpoch.current.resumedAt.get(id)
+            const freshAfterResume = resumedAt === undefined || (typeof childDsh?.changedAt === 'number' && childDsh.changedAt > resumedAt)
+            if (freshAfterResume && typeof childDsh?.combo === 'number' && childDsh.combo > 0) {
               childProjectionsCombo += childDsh.combo
             }
           }
         }
       }
-      const effectiveViewCombo = view.combo + childProjectionsCombo
+      const stale = staleView.current
+      const suppressView = stale?.sessionId === sessionId && stale.combo === view.combo && stale.changedAt === view.changedAt
+      if (stale && !suppressView) staleView.current = null
+      const effectiveViewCombo = (suppressView ? 0 : view.combo) + childProjectionsCombo
 
       const hasStream = streamState.sessionId === sessionId && streamState.combo > 0
       let score = effectiveViewCombo
       if (comboMode === 'tokens') {
-        score = streamState.combo
-      } else if (comboMode === 'tools') {
-        score = hasStream ? Math.max(streamState.combo, effectiveViewCombo) : effectiveViewCombo
+        score = hasStream ? streamState.combo : 0
       } else {
         score = hasStream ? Math.max(streamState.combo, effectiveViewCombo) : effectiveViewCombo
       }
@@ -1180,6 +1364,12 @@ window.__ModuleLoader__.load({
         tool: typeof tool === 'string' ? tool : '',
         changedAt: typeof changedAt === 'number' && Number.isFinite(changedAt) ? changedAt : 0,
         sessionId,
+        completed: streamState.sessionId === sessionId ? streamState.completed : [],
+        acknowledgeCompleted: (id) => {
+          if (streamRef.current.sessionId === sessionId) {
+            streamRef.current.completed = streamRef.current.completed.filter((item) => item.id > id)
+          }
+        },
       }
     }
 
@@ -1192,6 +1382,17 @@ window.__ModuleLoader__.load({
      */
     function tierOf(combo, colorTheme = 'classic') {
       const theme = COLOR_THEMES[colorTheme] ?? COLOR_THEMES.classic
+      if (combo >= 1000000) {
+        return {
+          id: 'rainbow',
+          shake: true,
+          rainbow: true,
+          accent: '#ff007f',
+          halo: 'rgba(255, 0, 128, 0.65)',
+          spark: '#ffffff',
+          gradient: 'linear-gradient(90deg, #ff0055, #ff5500, #ffbb00, #00e676, #00e5ff, #2979ff, #d500f9, #ff0055)',
+        }
+      }
       if (colorTheme === 'classic' || !COLOR_THEMES[colorTheme]) {
         if (combo >= 500) return {
           id: 'blaze', shake: true, accent: '#fde047',
@@ -1257,10 +1458,148 @@ window.__ModuleLoader__.load({
       'bottom-left': { top: false, right: false },
     }
 
-    function ComboHud(props) {
-      const sessions = props.sessions
-      const uiSession = props.uiSession
-      const hostConfig = useConfig()
+    function paintedTier(shown, paint) {
+      const baseTier = tierOf(shown, paint.colorTheme)
+      // Presets choose particle motion; the count alone chooses the palette.
+      const tier = { ...baseTier }
+      if (paint.accentColor && !baseTier.rainbow) {
+        tier.accent = paint.accentColor
+        tier.spark = paint.accentColor
+        const rgb = [1, 3, 5].map(at => parseInt(paint.accentColor.slice(at, at + 2), 16)).join(',')
+        tier.halo = `rgba(${rgb},.45)`
+      }
+      if (paint.glow === 0) tier.halo = 'transparent'
+      return tier
+    }
+
+    function hudPosition(paint, shown, side) {
+      return {
+        position: 'fixed',
+        zIndex: 21,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: side.right ? 'flex-end' : 'flex-start',
+        gap: '5px',
+
+        '--dsh-combo-shake': `${paint.shakeIntensity}px`,
+        '--dsh-combo-pop-scale': 1.12 + Math.min(25, Math.max(0, shown - paint.powerThreshold)) * .004,
+        fontFamily: '"Arial Black", "Helvetica Neue", Arial, sans-serif',
+        pointerEvents: 'none',
+        userSelect: 'none',
+        // `--dsh-frame-top-clearance` is published by the frame (window chrome);
+        // the fallback keeps the badge clear of the traffic lights.
+        top: side.top ? `calc(var(--dsh-frame-top-clearance, 48px) + ${paint.offsetY}px)` : 'auto',
+        bottom: side.top ? 'auto' : `calc(${paint.offsetY + 8}px + env(safe-area-inset-bottom, 0px))`,
+        right: side.right ? `${paint.offsetX}px` : 'auto',
+        left: side.right ? 'auto' : `${paint.offsetX}px`,
+      }
+    }
+
+    function HudMeter({ paint, tier, shown, side, pop, ghostShown = false, paintMotion,
+      timerDuration, timerStart, timerElapsed = 0, timerTitle, burstId, running = true }) {
+      const preset = paint.preset
+      const strongMotion = paint.animation === 'strong'
+      // PowerMode's meter is unboxed: a bright bar over a bold count-colored multiplier.
+      const isRainbow = tier.id === 'rainbow' || tier.rainbow === true
+      const rainbowGradient = 'linear-gradient(90deg, #ff0055, #ff5500, #ffbb00, #00e676, #00e5ff, #2979ff, #d500f9, #ff0055)'
+
+      const badgeStyle = {
+        display: 'inline-flex',
+        alignItems: 'baseline',
+        justifyContent: 'center',
+        position: 'relative',
+        zIndex: 1,
+        minWidth: '96px',
+        gap: '4px',
+        padding: '7px 6px 3px',
+        marginTop: '12px',
+        background: 'none',
+        border: 'none',
+        color: paint.numberColor || tier.accent,
+        fontVariantNumeric: 'tabular-nums',
+        fontStyle: 'italic',
+        fontWeight: 900,
+        lineHeight: 1.05,
+        letterSpacing: '-0.045em',
+        transformOrigin: side.right ? 'right center' : 'left center',
+        opacity: ghostShown ? 0.55 : 1,
+      }
+
+      const numberStyle = {
+        display: 'inline-block',
+        lineHeight: 1.05,
+        paddingRight: '0.1em',
+        paddingBottom: '0.08em',
+        fontSize: tier.id === 'calm' ? '56px' : tier.id === 'warm' ? '60px' : tier.id === 'hot' ? '64px' : '68px',
+        textShadow: isRainbow && !paint.numberColor
+          ? 'none'
+          : `0 2px 3px rgba(0,0,0,.3), 0 0 ${16 * paint.glow}px ${tier.halo}, 0 0 ${34 * paint.glow}px ${tier.halo}`,
+        ...(isRainbow && !paint.numberColor ? {
+          backgroundImage: rainbowGradient,
+          backgroundSize: '200% auto',
+          WebkitBackgroundClip: 'text',
+          backgroundClip: 'text',
+          WebkitTextFillColor: 'transparent',
+          color: 'transparent',
+          animation: paintMotion ? 'dshcombo-rainbow 2.5s linear infinite' : 'none',
+          filter: `drop-shadow(0 2px 4px rgba(0,0,0,0.4)) drop-shadow(0 0 ${10 * paint.glow}px rgba(255, 0, 128, 0.7)) drop-shadow(0 0 ${20 * paint.glow}px rgba(0, 229, 255, 0.6))`,
+        } : {}),
+      }
+
+      const multiplierStyle = {
+        ...numberStyle,
+        fontSize: '44px',
+        letterSpacing: '-0.04em',
+        paddingRight: '0.06em',
+        paddingBottom: '0.06em',
+      }
+
+      const barStyle = {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: `${paint.barHeight}px`,
+        transformOrigin: 'left center',
+        transform: running ? 'scaleX(0)' : 'scaleX(1)',
+        animation: !running ? 'none' : paintMotion && isRainbow && !paint.numberColor
+          ? `dshcombo-countdown ${timerDuration}ms linear forwards, dshcombo-rainbow 2.5s linear infinite`
+          : `dshcombo-countdown ${timerDuration}ms linear forwards`,
+        animationDelay: paintMotion && isRainbow && !paint.numberColor
+          ? `-${Math.min(timerElapsed, timerDuration)}ms, 0ms`
+          : `-${Math.min(timerElapsed, timerDuration)}ms`,
+        background: paint.numberColor || (isRainbow ? rainbowGradient : tier.accent),
+        backgroundSize: isRainbow && !paint.numberColor ? '200% 100%' : 'auto',
+        boxShadow: isRainbow && !paint.numberColor
+          ? `0 0 ${14 * paint.glow}px rgba(255, 0, 128, 0.8), 0 0 ${28 * paint.glow}px rgba(0, 229, 255, 0.7)`
+          : `0 3px 0 ${tier.accent}, 0 0 ${16 * paint.glow}px ${tier.halo}, 0 0 ${30 * paint.glow}px ${tier.halo}`,
+      }
+
+      return h('div', { style: { position: 'relative', display: 'inline-flex', overflow: 'visible', isolation: 'isolate' } },
+        paintMotion && paint.particles && burstId != null && h(ParticleBurst, {
+          key: `burst-${burstId}`, tier, preset, config: paint, id: burstId, top: side.top, right: side.right,
+        }),
+        h('div', {
+          key: `badge-${pop}`,
+          'data-dsh-combo-badge': tier.id,
+          'aria-hidden': 'true',
+          style: {
+            ...badgeStyle,
+            animation: paintMotion && shown >= paint.powerThreshold && pop > 0
+              ? `dshcombo-pop${strongMotion ? '-strong' : ''}-${pop % MOTION_RING} 360ms cubic-bezier(0.16, 1, 0.3, 1)${paint.shake && paint.shakeIntensity > 0 ? `, dshcombo-shake-${pop % MOTION_RING} 200ms ease-out` : ''}`
+              : 'none',
+          },
+        },
+        h('span', { style: numberStyle }, formatComboNumber(shown)),
+        h('span', { style: multiplierStyle }, '×'),
+        paint.showTimer && h('span', {
+          key: `timer-${timerStart}`, style: barStyle, 'data-dsh-combo-bar': '',
+          'data-dsh-combo-timer-start': timerStart, title: timerTitle,
+        })))
+    }
+
+    function ComboHud({ sessions, uiSession, t: translate, openFullSettings }) {
+      const hostConfig = useSyncExternalStore(subscribeConfig, readConfigValue, readConfigValue)
       const [appearance, setAppearance] = useState(readAppearance)
       // The settings page may clear a local override it just replaced with the
       // profile value, so this panel follows storage instead of owning it.
@@ -1269,22 +1608,19 @@ window.__ModuleLoader__.load({
         overrideListeners.add(sync)
         return () => overrideListeners.delete(sync)
       }, [])
-      const config = { ...hostConfig, ...appearance }
+      const config = useMemo(() => ({ ...hostConfig, ...appearance }), [hostConfig, appearance])
       const customize = (key, value) => {
-        const next = cleanAppearance({ ...appearance, [key]: value })
+        const next = cleanAppearance({ ...readAppearance(), [key]: value })
+        if (key === 'preset') storageRemove(PRESET_STORAGE_KEY)
         storageSet(CUSTOM_STORAGE_KEY, JSON.stringify(next))
         setAppearance(next)
       }
+      const reducedMotion = useReducedMotion()
       const combo = useCombo(sessions, uiSession, config)
       const score = combo.score
       const tool = combo.tool
       const sessionId = combo.sessionId
       const [lastCall, setLastCall] = useState(() => ({ sessionId, at: score > 0 ? combo.changedAt || Date.now() : 0 }))
-      const [presetOverride, setPresetOverride] = useState(() => {
-        const saved = storageGet(PRESET_STORAGE_KEY)
-        return Object.hasOwn(PRESETS, saved) ? saved : null
-      })
-      const preset = presetOverride ?? (Object.hasOwn(PRESETS, config.preset) ? config.preset : 'particles')
       const timerPaint = useRef({ key: null, elapsed: 0 })
       const [pop, setPop] = useState(0)
       const [gain, setGain] = useState(null)
@@ -1292,21 +1628,22 @@ window.__ModuleLoader__.load({
       const [ghost, setGhost] = useState(null)
       const [recap, setRecap] = useState(null)
       const [milestone, setMilestone] = useState(null)
+      const [quickOpen, setQuickOpen] = useState(false)
       const maxStreakRef = useRef(0)
       const [expired, setExpired] = useState(false)
       const [pinState, setPinState] = useState(() => loadPin(sessionId, score))
       // The previously observed cut, so one score can be read as a transition:
       // same session and a smaller score means the Host closed a run.
       const track = useRef({ sessionId: undefined, score: 0, tool: '' })
+      const completionTrack = useRef({ sessionId: undefined, id: 0 })
 
-      const motion = config.animation !== 'off'
+      const motion = config.animation !== 'off' && !reducedMotion
       // A streak belongs to the conversation that earned it: another session's
       // pin must never be painted over this one's score, even for one frame
       // before the effect below swaps the record in.
       const pin = pinState.sessionId === sessionId ? pinState : IDLE_PIN
       // What the user is watching: the running count, or the kept streak.
       const streak = pin.active ? pin.base + score : score
-      const strongMotion = config.animation === 'strong'
 
       // Also listen to external preview triggers (e.g. from Settings page)
       const [forcePreview, setForcePreview] = useState(null)
@@ -1314,12 +1651,10 @@ window.__ModuleLoader__.load({
         let previewTimer = null
         const handlePreview = (opts = {}) => {
           setPop(token => token + 1)
-          setGain(null)
-          setParticles({ id: Date.now() })
-          setExpired(false)
           setForcePreview({
             value: opts.combo || 18,
             tool: opts.tool || '预览',
+            config: opts.config,
             at: Date.now(),
           })
           if (previewTimer) clearTimeout(previewTimer)
@@ -1350,25 +1685,36 @@ window.__ModuleLoader__.load({
           setPop(0)
           setExpired(false)
           setPinState(loadPin(sessionId, score))
+          completionTrack.current = { sessionId, id: 0 }
           return undefined
         }
-        const before = prior.score
-        if (score < before) {
+        const completed = (combo.completed || []).filter((item) => item.id > completionTrack.current.id)
+        const before = completed.length > 0 ? Math.max(prior.score, completed[0].score) : prior.score
+        if (completed.length > 0 || score < before) {
+          const finished = completed.length > 0
+            ? before + completed.slice(1).reduce((total, item) => total + item.score, 0)
+            : before
+          const finishedTool = completed.length > 0 ? completed[completed.length - 1].tool : prior.tool
+          if (completed.length > 0) {
+            const id = completed[completed.length - 1].id
+            completionTrack.current = { sessionId, id }
+            combo.acknowledgeCompleted(id)
+          }
           if (score > 0) setLastCall({ sessionId, at: combo.changedAt || Date.now() })
           // The Host closed a run (turn boundary, or an opted-in idle break).
           if (pin.active) {
-            const next = { sessionId, active: true, base: pin.base + before }
+            const next = { sessionId, active: true, base: pin.base + finished }
             savePin(sessionId, next, score)
             setPinState(next)
-          } else if (before >= GHOST_MIN && config.pinPromptMs > 0) {
+          } else if (finished >= GHOST_MIN && config.pinPromptMs > 0) {
             // Offer the just-finished run for a moment: pinning has to be
             // clickable after the number would otherwise be gone.
-            setGhost({ value: before, tool: prior.tool, at: Date.now() })
+            setGhost({ value: finished, tool: finishedTool, at: Date.now() })
           }
-          if (config.recapCard && before >= 5) {
-            const peak = Math.max(before, maxStreakRef.current)
-            const grade = peak >= 100 ? 'SSS' : peak >= 50 ? 'SS' : peak >= 25 ? 'S' : peak >= 12 ? 'A' : 'B'
-            setRecap({ count: before, peak, tool: prior.tool, grade, at: Date.now() })
+          if (config.recapCard && finished >= 5) {
+            const peak = Math.max(finished, maxStreakRef.current)
+            const grade = peak >= 1000000 ? 'EX' : peak >= 100 ? 'SSS' : peak >= 50 ? 'SS' : peak >= 25 ? 'S' : peak >= 12 ? 'A' : 'B'
+            setRecap({ count: finished, peak, tool: finishedTool, grade, at: Date.now() })
           }
           maxStreakRef.current = 0
           return undefined
@@ -1380,21 +1726,23 @@ window.__ModuleLoader__.load({
         if (pin.active) savePin(sessionId, pin, score)
         maxStreakRef.current = Math.max(maxStreakRef.current, streak)
         setLastCall({ sessionId, at: combo.changedAt || Date.now() })
+        if (!config.enabled) return undefined
         setPop((token) => token + 1)
         const isCrit = (score - before) >= 3
-        setGain({ id: score, delta: score - before, crit: isCrit })
-        for (const ms of COMBO_MILESTONES) {
-          if (streak >= ms.at && (streak - (score - before)) < ms.at) {
-            setMilestone({ ...ms, id: streak, at: Date.now() })
-            break
+        if (config.showGain) setGain({ id: score, delta: score - before, crit: isCrit })
+        if (config.showMilestones) {
+          for (const ms of COMBO_MILESTONES) {
+            if (streak >= ms.at && (streak - (score - before)) < ms.at) {
+              setMilestone({ ...ms, id: streak, at: Date.now() })
+              break
+            }
           }
         }
         const frequency = Math.max(1, Math.round(config.effectFrequency))
         if (motion && config.particles && streak >= config.powerThreshold && Math.floor(score / frequency) > Math.floor(before / frequency)) setParticles({ id: pop + 1 })
         if (config.sound && streak >= config.soundFrom) playBlip(streak, tierOf(streak).id, config.soundVolume, false, config.soundTheme)
         return undefined
-      }, [sessionId, score, tool, pin.active, pin.base, config.pinPromptMs, config.sound,
-        config.soundTheme, config.soundFrom, config.soundVolume, config.particles, config.powerThreshold, config.effectFrequency, motion, streak])
+      }, [sessionId, score, tool, combo.completed, pin.active, pin.base, config, motion, streak])
 
       // Each transient decoration clears itself; React runs these cleanups on unmount too.
       useEffect(() => {
@@ -1432,9 +1780,14 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         setExpired(false)
         if (config.expireMs <= 0 || pin.active || score <= 0) return undefined
-        const timer = setTimeout(() => setExpired(true), config.expireMs)
+        const elapsed = combo.changedAt > 0 ? Math.max(0, Date.now() - combo.changedAt) : 0
+        if (elapsed >= config.expireMs) {
+          setExpired(true)
+          return undefined
+        }
+        const timer = setTimeout(() => setExpired(true), config.expireMs - elapsed)
         return () => clearTimeout(timer)
-      }, [score, config.expireMs, pin.active])
+      }, [sessionId, score, combo.changedAt, config.expireMs, pin.active])
 
       const togglePin = () => {
         if (pin.active) {
@@ -1452,28 +1805,23 @@ window.__ModuleLoader__.load({
         setGhost(null)
       }
 
-      const ghostShown = ghost !== null && streak <= 0 && !pin.active
+      const ghostShown = forcePreview === null && ghost !== null && streak <= 0 && !pin.active
       const isPreview = forcePreview !== null
       const shown = isPreview ? forcePreview.value : (streak > 0 ? streak : (ghostShown ? ghost.value : 0))
-      if (!config.enabled || (expired && !isPreview) || shown <= 0) {
+      if (!isPreview && (!config.enabled || ((expired || shown <= 0) && !quickOpen && recap === null))) {
         return null
       }
 
-      const baseTier = tierOf(shown, config.colorTheme)
-      // Presets choose particle motion; the count alone chooses the palette.
-      const tier = { ...baseTier }
-      if (config.accentColor) {
-        tier.accent = config.accentColor
-        tier.spark = config.accentColor
-        const rgb = [1, 3, 5].map(at => parseInt(config.accentColor.slice(at, at + 2), 16)).join(',')
-        tier.halo = `rgba(${rgb},.45)`
-      }
-      if (config.glow === 0) tier.halo = 'transparent'
-      const timerDuration = ghostShown ? config.pinPromptMs : config.expireMs > 0 && !pin.active ? config.expireMs : config.timerMs
-      const timerStart = ghostShown ? ghost.at : lastCall.sessionId === sessionId ? lastCall.at : combo.changedAt
+      const paint = forcePreview?.config ?? config
+      const paintMotion = paint.animation !== 'off' && !reducedMotion
+      const preset = paint.preset
+      const showCount = isPreview || (!expired && shown > 0)
+      const tier = paintedTier(shown, paint)
+      const timerDuration = ghostShown ? config.pinPromptMs : paint.expireMs > 0 && !pin.active ? paint.expireMs : paint.timerMs
+      const timerStart = forcePreview?.at ?? (ghostShown ? ghost.at : lastCall.sessionId === sessionId ? lastCall.at : combo.changedAt)
       // Changing the delay of a running CSS animation would double-count elapsed
       // time. Snapshot it only when the bar (or its animated badge) remounts.
-      const timerKey = `${sessionId}:${timerStart}:${timerDuration}:${pop}:${config.showTimer}`
+      const timerKey = `${sessionId}:${timerStart}:${timerDuration}:${pop}:${paint.showTimer}`
       if (timerPaint.current.key !== timerKey) {
         timerPaint.current = { key: timerKey, elapsed: timerStart > 0 ? Math.max(0, Date.now() - timerStart) : timerDuration }
       }
@@ -1481,8 +1829,7 @@ window.__ModuleLoader__.load({
       const changePreset = (event) => {
         const next = event.target.value
         if (!Object.hasOwn(PRESETS, next)) return
-        storageSet(PRESET_STORAGE_KEY, next)
-        setPresetOverride(next)
+        customize('preset', next)
         setGain(null)
         setPop((token) => token + 1)
         if (motion && config.particles) setParticles({ id: pop + 1 })
@@ -1491,7 +1838,6 @@ window.__ModuleLoader__.load({
         storageRemove(CUSTOM_STORAGE_KEY)
         storageRemove(PRESET_STORAGE_KEY)
         setAppearance({})
-        setPresetOverride(null)
         setParticles(null)
         setGain(null)
       }
@@ -1500,86 +1846,10 @@ window.__ModuleLoader__.load({
         setGain(null)
         if (motion && config.particles) setParticles({ id: pop + 1 })
       }
-      // Audition the blip at the run length it would start from; the click itself
-      // is the gesture that lets the audio context resume.
-      const previewSound = (overrideTheme) => {
-        const at = Math.max(Math.round(config.soundFrom), 1)
-        playBlip(at, tierOf(at).id, config.soundVolume, true, overrideTheme || config.soundTheme)
-      }
-      const side = PLACEMENT[config.position] ?? PLACEMENT['top-right']
-      const shownTool = isPreview ? forcePreview.tool : (streak > 0 ? tool : (ghostShown ? ghost.tool : ''))
+      const side = PLACEMENT[paint.position] ?? PLACEMENT['top-right']
+      const shownTool = isPreview ? forcePreview.tool : localizedActivity(streak > 0 ? tool : (ghostShown ? ghost.tool : ''), translate)
 
-      const style = {
-        position: 'fixed',
-        zIndex: 21,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: side.right ? 'flex-end' : 'flex-start',
-        gap: '5px',
-
-        '--dsh-combo-shake': `${config.shakeIntensity}px`,
-        '--dsh-combo-pop-scale': 1.12 + Math.min(25, Math.max(0, shown - config.powerThreshold)) * .004,
-        fontFamily: '"Arial Black", "Helvetica Neue", Arial, sans-serif',
-        pointerEvents: 'none',
-        userSelect: 'none',
-        // `--dsh-frame-top-clearance` is published by the frame (window chrome);
-        // the fallback keeps the badge clear of the traffic lights.
-        top: side.top ? `calc(var(--dsh-frame-top-clearance, 48px) + ${config.offsetY}px)` : 'auto',
-        bottom: side.top ? 'auto' : `calc(${config.offsetY + 8}px + env(safe-area-inset-bottom, 0px))`,
-        right: side.right ? `${config.offsetX}px` : 'auto',
-        left: side.right ? 'auto' : `${config.offsetX}px`,
-      }
-
-      // PowerMode's meter is unboxed: a bright bar over a bold count-colored multiplier.
-      const badgeStyle = {
-        display: 'inline-flex',
-        alignItems: 'baseline',
-        justifyContent: 'center',
-        position: 'relative',
-        zIndex: 1,
-        minWidth: '96px',
-        gap: '2px',
-        padding: '7px 4px 0',
-        marginTop: '12px',
-        background: 'none',
-        border: 'none',
-        color: config.numberColor || tier.accent,
-        fontVariantNumeric: 'tabular-nums',
-        fontStyle: 'italic',
-        fontWeight: 900,
-        lineHeight: 0.95,
-        letterSpacing: '-0.065em',
-        transformOrigin: side.right ? 'right center' : 'left center',
-        opacity: ghostShown ? 0.55 : 1,
-        animation: motion && shown >= config.powerThreshold && pop > 0
-          ? `dshcombo-pop${strongMotion ? '-strong' : ''}-${pop % MOTION_RING} 360ms cubic-bezier(0.16, 1, 0.3, 1)`
-          : 'none',
-      }
-
-      const numberStyle = {
-        fontSize: tier.id === 'calm' ? '56px' : tier.id === 'warm' ? '60px' : tier.id === 'hot' ? '64px' : '68px',
-        textShadow: `0 2px 3px rgba(0,0,0,.3), 0 0 ${16 * config.glow}px ${tier.halo}, 0 0 ${34 * config.glow}px ${tier.halo}`,
-      }
-
-      const multiplierStyle = {
-        ...numberStyle,
-        fontSize: '44px',
-        letterSpacing: '-0.08em',
-      }
-
-      const barStyle = {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        height: `${config.barHeight}px`,
-        transformOrigin: 'left center',
-        transform: 'scaleX(0)',
-        animation: `dshcombo-countdown ${timerDuration}ms linear forwards`,
-        animationDelay: `-${Math.min(timerElapsed, timerDuration)}ms`,
-        background: config.numberColor || tier.accent,
-        boxShadow: `0 3px 0 ${tier.accent}, 0 0 ${16 * config.glow}px ${tier.halo}, 0 0 ${30 * config.glow}px ${tier.halo}`,
-      }
+      const style = hudPosition(paint, shown, side)
 
       const toolStyle = {
         fontSize: '11px',
@@ -1632,16 +1902,17 @@ window.__ModuleLoader__.load({
         'div',
         {
           'data-dsh-combo': tier.id,
-          role: 'status',
-          'aria-label': `${shown} combo${pin.active ? ', pinned' : ''}`,
+          role: 'group',
+          'aria-label': `${shown} ${settingsText(translate, 'comboCount')}`,
           'data-dsh-combo-score': String(shown),
           'data-dsh-combo-preset': preset,
           'data-dsh-combo-pinned': pin.active ? 'true' : 'false',
           'data-dsh-combo-ghost': ghostShown ? 'true' : 'false',
           style,
         },
-        config.showGain && gain !== null && h('div', { key: `gain-${pop}`, style: gainStyle, 'aria-hidden': 'true' },
-          config.showCrit && gain.crit && h('span', {
+        paint.screenVignette && showCount && h(ScreenVignette, { tier, streak: shown, motion: paintMotion }),
+        !isPreview && showCount && paint.showGain && gain !== null && h('div', { key: `gain-${pop}`, style: gainStyle, 'aria-hidden': 'true' },
+          paint.showCrit && gain.crit && h('span', {
             style: {
               fontSize: '10px',
               fontWeight: 900,
@@ -1654,8 +1925,8 @@ window.__ModuleLoader__.load({
               boxShadow: '0 0 8px rgba(245, 158, 11, 0.6)',
             },
           }, 'CRIT!'),
-          `+${gain.delta}${config.showToolName && tool ? ` ${tool}` : ''}`),
-        config.showMilestones && milestone !== null && h('div', {
+          `+${gain.delta}${paint.showToolName && shownTool ? ` ${shownTool}` : ''}`),
+        !isPreview && showCount && paint.showMilestones && milestone !== null && h('div', {
           key: `milestone-${milestone.id}`,
           'data-dsh-combo-milestone': String(milestone.at),
           style: {
@@ -1672,57 +1943,25 @@ window.__ModuleLoader__.load({
             pointerEvents: 'none',
           },
         }, milestone.title),
-        h('div', { key: 'row', style: { display: 'flex', alignItems: 'center', gap: '7px', zoom: config.scale } },
-          h('div', {
-            key: 'meter',
-            style: { position: 'relative', display: 'inline-flex', overflow: 'visible', isolation: 'isolate' },
-          },
-        motion && particles !== null && h(ParticleBurst, {
-          key: `burst-${particles.id}`,
-          tier,
-          preset,
-          config,
-          id: particles.id,
-          top: side.top,
-          right: side.right,
-        }),
-          h(
-            'div',
-            {
-              key: `badge-${pop}`,
-              'data-dsh-combo-badge': tier.id,
-              'aria-hidden': 'true',
-              style: {
-                ...badgeStyle,
-                animation: motion && shown >= config.powerThreshold && pop > 0
-                  ? `dshcombo-pop${strongMotion ? '-strong' : ''}-${pop % MOTION_RING} 360ms cubic-bezier(0.16, 1, 0.3, 1)${config.shake && config.shakeIntensity > 0 ? `, dshcombo-shake-${pop % MOTION_RING} 200ms ease-out` : ''}`
-                  : 'none',
-              },
-            },
-            h('span', { style: numberStyle }, String(shown)),
-            h('span', { style: multiplierStyle }, '\u00D7'),
-            config.showTimer && h('span', {
-              key: `timer-${sessionId}-${timerStart}`,
-              style: barStyle,
-              'data-dsh-combo-bar': '',
-              'data-dsh-combo-timer-start': timerStart,
-              title: ghostShown
+        showCount && h('div', { key: 'row', style: { display: 'flex', alignItems: 'center', gap: '7px', zoom: paint.scale } },
+          h(HudMeter, { key: sessionId, paint, tier, shown, side, pop, ghostShown, paintMotion, timerDuration, timerStart, timerElapsed,
+            burstId: isPreview ? (shown >= paint.powerThreshold ? forcePreview.at : null) : particles?.id,
+            timerTitle: ghostShown
                 ? '连击保留倒计时：点击可跨轮保留本次连击'
                 : pin.active
                 ? '连击已固定：跨轮持续累加，不受空闲影响'
-                : config.expireMs > 0
-                ? `连击倒计时：闲置 ${config.expireMs >= 60000 && config.expireMs % 60000 === 0 ? `${config.expireMs / 60000} 分钟` : `${config.expireMs / 1000} 秒`} 后清零，思考或调用时重新补满`
+                : paint.expireMs > 0
+                ? `连击倒计时：闲置 ${paint.expireMs >= 60000 && paint.expireMs % 60000 === 0 ? `${paint.expireMs / 60000} 分钟` : `${paint.expireMs / 1000} 秒`} 后清零，思考或调用时重新补满`
                 : '连击保持中：无限模式，不随空闲时间衰减',
-            }),
-          )),
-          h('button', {
+          }),
+          !isPreview && h('button', {
             key: 'pin',
             type: 'button',
             'data-dsh-combo-pin': pin.active ? 'on' : 'off',
-            'aria-label': pin.active ? t('ui.streakKept', '连击已保留') : t('ui.keepStreak', '保留连击'),
+            'aria-label': settingsText(translate, pin.active ? 'ui.streakKept' : 'ui.keepStreak'),
             title: pin.active
-              ? t('ui.pinnedActive', '已锁定（跨轮次持续累加）')
-              : t('ui.clickToPin', '点击保留跨轮次连击'),
+              ? settingsText(translate, 'ui.pinnedActive')
+              : settingsText(translate, 'ui.clickToPin'),
             'aria-pressed': pin.active,
             onClick: togglePin,
             style: pinStyle,
@@ -1743,12 +1982,12 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', maxWidth: 'calc(100vw - 36px)' } },
-          config.showToolName && shownTool !== '' && h('div', { style: toolStyle, 'aria-hidden': 'true' }, shownTool),
-          h('select', {
+        (showCount || quickOpen) && h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', maxWidth: 'calc(100vw - 36px)' } },
+          showCount && paint.showToolName && shownTool !== '' && h('div', { style: toolStyle, 'aria-hidden': 'true' }, shownTool),
+          !isPreview && showCount && h('select', {
             'data-dsh-combo-preset-select': '',
-            'aria-label': '连击特效样式',
-            title: '切换特效样式',
+            'aria-label': settingsText(translate, 'presetSelect'),
+            title: settingsText(translate, 'presetSelect'),
             value: preset,
             onChange: changePreset,
             style: {
@@ -1756,10 +1995,14 @@ window.__ModuleLoader__.load({
               color: tier.accent, border: 'none', borderRadius: '3px',
               fontSize: '10px', padding: '2px', maxWidth: '70px',
             },
-          }, Object.entries(PRESETS).map(([value, label]) => h('option', { key: value, value }, t('ui.presets.' + value, label)))),
-          h(AppearanceSettings, { config, customize, onReset: resetAppearance, onPreview: previewEffect, onPreviewSound: previewSound, right: side.right, top: side.top }),
+          }, Object.keys(PRESETS).map((value) => h('option', { key: value, value }, settingsText(translate, 'ui.presets.' + value)))),
+          !isPreview && h(AppearanceSettings, {
+            config, customize, onReset: resetAppearance,
+            onPreview: showCount ? previewEffect : () => triggerGlobalPreview({ config, tool: settingsText(translate, 'previewLabel') }),
+            side, translate, openFullSettings, open: quickOpen, setOpen: setQuickOpen,
+          }),
         ),
-        recap !== null && h('div', {
+        !isPreview && paint.recapCard && recap !== null && h('div', {
           key: `recap-${recap.at}`,
           'data-dsh-combo-recap': recap.grade,
           style: {
@@ -1787,7 +2030,11 @@ window.__ModuleLoader__.load({
               width: '32px',
               height: '32px',
               borderRadius: '8px',
-              background: recap.grade === 'SSS' ? 'linear-gradient(135deg, #f59e0b, #ef4444)' : 'linear-gradient(135deg, #3b82f6, #10b981)',
+              background: recap.grade === 'EX'
+                ? 'linear-gradient(90deg, #ff0055, #ffbb00, #00e5ff, #d500f9)'
+                : recap.grade === 'SSS'
+                ? 'linear-gradient(135deg, #f59e0b, #ef4444)'
+                : 'linear-gradient(135deg, #3b82f6, #10b981)',
               fontWeight: 900,
               fontSize: '13px',
               color: '#ffffff',
@@ -1798,7 +2045,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, minWidth: 0 } },
             h('span', { style: { fontSize: '11px', fontWeight: 700, color: tier.accent } }, '回合战报结算 (Turn Recap)'),
             h('span', { style: { fontSize: '10px', color: '#cbd5e1', lineHeight: 1.3 } },
-              `完成 ${recap.count} 次连携，峰值 ${recap.peak}×，达成 ${recap.grade} 级智能心流`)),
+              `完成 ${formatComboNumber(recap.count)} 次连携，峰值 ${formatComboNumber(recap.peak)}×，达成 ${recap.grade} 级智能心流`)),
           h('button', {
             type: 'button',
             onClick: () => setRecap(null),
@@ -1814,1771 +2061,548 @@ window.__ModuleLoader__.load({
       )
     }
 
-    const SECTION_META = {
-      '连击与节奏': { icon: '⚡', desc: '调节 Token 连击比率、倒计时时长、空闲清零与物理微动抖动' },
-      '外观风格': { icon: '🎨', desc: '选择视觉预设、计数器大小、进度条高度与自定义配色' },
-      '外观': { icon: '🎨', desc: '选择视觉预设、计数器大小、进度条高度与自定义配色' },
-      '粒子系统': { icon: '✨', desc: '精细调节粒子数量、飞散大小、扩散半径与动画时长' },
-      '粒子': { icon: '✨', desc: '精细调节粒子数量、飞散大小、扩散半径与动画时长' },
-      '位置布局': { icon: '📍', desc: '设定悬浮 HUD 在屏幕上的停靠角落与 X/Y 像素边距' },
-      '位置': { icon: '📍', desc: '设定悬浮 HUD 在屏幕上的停靠角落与 X/Y 像素边距' },
-      '显示元素': { icon: '👁️', desc: '自由控制倒计时条、单次增量跳动与当前思考/工具名' },
-      '显示': { icon: '👁️', desc: '自由控制倒计时条、单次增量跳动与当前思考/工具名' },
-      '连击打击音效': { icon: '🔊', desc: '轻击音效反馈，随连击数动态改变音阶韵律与打击感' },
-      '音效': { icon: '🔊', desc: '轻击音效反馈，随连击数动态改变音阶韵律与打击感' },
-      '高级过滤': { icon: '🛡️', desc: '配置特定工具名单，跳过不需要参与连击计数的调用' },
+    const SETTINGS_COPY = {
+      title: ['连击设置', 'Combo settings'],
+      summary: ['连击计数、外观与音效', 'Combo scoring, appearance, and sound'],
+      categories: ['设置分类', 'Settings categories'],
+      rules: ['计数规则', 'Scoring'],
+      appearance: ['HUD 外观', 'HUD appearance'],
+      effects: ['动效', 'Effects'],
+      sound: ['音效', 'Sound'],
+      scoring: ['连击来源', 'Count sources'],
+      timing: ['计时与保留', 'Timing and streaks'],
+      placement: ['位置与尺寸', 'Placement and size'],
+      colors: ['颜色与显示', 'Color and visibility'],
+      motion: ['动效预设', 'Motion preset'],
+      particles: ['粒子与震动', 'Particles and shake'],
+      extras: ['额外反馈', 'Additional feedback'],
+      soundDesign: ['音色与播放', 'Sound and playback'],
+      quick: ['快捷调参', 'Quick tune'],
+      local: ['应用于当前浏览器', 'Applied in this browser'],
+      profile: ['已与当前配置同步', 'Profile is up to date'],
+      openFull: ['打开连击设置', 'Open combo settings'],
+      localReset: ['清除本地调整', 'Clear browser overrides'],
+      loading: ['正在读取设置…', 'Loading settings…'],
+      unavailable: ['当前 profile 未提供连击设置。', 'This profile is not serving combo settings.'],
+      readOnly: ['当前 profile 的设置为只读。', 'Settings for this profile are read-only.'],
+      save: ['保存更改', 'Save changes'],
+      discard: ['放弃更改', 'Discard changes'],
+      restore: ['恢复继承值', 'Reset to profile defaults'],
+      restoring: ['确认保存后，将恢复 profile 的继承值并清除本地调整。', 'Save to restore the inherited profile values and clear browser overrides.'],
+      saving: ['正在保存…', 'Saving…'],
+      saved: ['已保存到当前 profile。', 'Saved to this profile.'],
+      conflict: ['配置已在别处修改。草稿仍在，请核对后重新保存。', 'Settings changed elsewhere. Review your retained draft before saving again.'],
+      refused: ['保存失败。草稿仍可编辑。', 'Saving failed. You can still edit your draft.'],
+      preview: ['实时预览', 'Live preview'],
+      sampleStart: ['起始连击', 'Starting count'],
+      profileScope: ['当前配置方案', 'Current profile'],
+      pendingCount: ['{count} 项更改待保存', 'Unsaved changes ({count})'],
+      fineTune: ['调整粒子与震动参数', 'Adjust particle and shake settings'],
+      offsets: ['微调边缘间距', 'Adjust edge offsets'],
+      previewHud: ['在屏幕上预览', 'Preview on screen'],
+      sample: ['模拟连击 +1', 'Simulate +1'],
+      sampleSource: ['预览活动', 'Preview activity'],
+      audition: ['试听', 'Audition'],
+      automatic: ['自动', 'Auto'],
+      turnOnly: ['随回合重置', 'Reset at turn boundary'],
+      badColor: ['输入六位十六进制色号，例如 #38BDF8。', 'Enter a six-digit hex color, such as #38BDF8.'],
+      enabled: ['显示连击 HUD', 'Show combo HUD'],
+      includeSubagents: ['计入子智能体', 'Count subagents'],
+      comboMode: ['计数模式', 'Counting mode'],
+      'mode.hybrid': ['输出与工具', 'Output and tools'],
+      'mode.tokens': ['仅流式输出', 'Streaming output'],
+      'mode.tools': ['回合与工具', 'Rounds and tools'],
+      tokensPerCombo: ['每次连击所需 Token', 'Tokens per hit'],
+      excludeTools: ['排除工具', 'Excluded tools'],
+      excludeHint: ['用逗号或空格分隔工具名。', 'Separate tool names with commas or spaces.'],
+      timerMs: ['倒计时', 'Countdown'],
+      timerHint: ['活动时重新充满。', 'Refills when activity resumes.'],
+      expireMs: ['空闲重置', 'Idle reset'],
+      expireHint: ['设置为 0 时随回合重置。', 'Set to 0 to reset at the turn boundary.'],
+      pinPromptMs: ['保留连击提示', 'Keep-streak prompt'],
+      pinHint: ['回合结束后保留提示的时长。0 为关闭。', 'Time to offer keeping a streak after a turn. Set to 0 to turn it off.'],
+      position: ['停靠角落', 'Screen corner'],
+      'corner.top-left': ['左上', 'Top left'],
+      'corner.top-right': ['右上', 'Top right'],
+      'corner.bottom-left': ['左下', 'Bottom left'],
+      'corner.bottom-right': ['右下', 'Bottom right'],
+      scale: ['缩放', 'Scale'],
+      offsetX: ['水平间距', 'Horizontal offset'],
+      offsetY: ['垂直间距', 'Vertical offset'],
+      barHeight: ['计时条高度', 'Countdown bar height'],
+      colorTheme: ['段位配色', 'Tier palette'],
+      accentColor: ['强调色', 'Accent color'],
+      numberColor: ['计数颜色', 'Counter color'],
+      glow: ['光晕强度', 'Glow strength'],
+      showTimer: ['显示计时条', 'Show countdown bar'],
+      showToolName: ['显示当前活动', 'Show current activity'],
+      showGain: ['显示连击增量', 'Show hit increments'],
+      preset: ['特效样式', 'Effect preset'],
+      animation: ['动画强度', 'Motion intensity'],
+      'animation.off': ['关闭', 'Off'],
+      'animation.normal': ['标准', 'Standard'],
+      'animation.strong': ['增强', 'Strong'],
+      powerThreshold: ['特效起始连击', 'Start effects at'],
+      effectFrequency: ['特效触发间隔', 'Hits between effects'],
+      particlesOn: ['启用粒子', 'Enable particles'],
+      particleCount: ['粒子数', 'Particle count'],
+      particleSize: ['粒子大小', 'Particle size'],
+      particleSpread: ['扩散范围', 'Particle spread'],
+      effectDurationMs: ['特效时长', 'Effect duration'],
+      shake: ['连击震动', 'Shake on hit'],
+      shakeIntensity: ['震动幅度', 'Shake distance'],
+      screenVignette: ['屏幕边缘光晕', 'Screen edge glow'],
+      recapCard: ['回合总结卡片', 'Turn recap card'],
+      showMilestones: ['里程碑提示', 'Milestone notices'],
+      showCrit: ['高增量标记', 'Large hit indicator'],
+      soundOn: ['启用连击音效', 'Enable hit sounds'],
+      soundTheme: ['音色', 'Sound theme'],
+      soundVolume: ['音量', 'Volume'],
+      soundFrom: ['音效起始连击', 'Start sounds at'],
+      presetSelect: ['连击特效样式', 'Combo effect preset'],
+      previewLabel: ['预览', 'Preview'],
+      colorValue: ['色号', 'Hex color'],
+      comboCount: ['连击', 'combo'],
     }
 
-    /**
-     * The shared control builders. The HUD's gear panel and the Plugins-page
-     * configuration page render polished modern cards and controls.
-     *
-     * @param config - the effective values the controls display.
-     * @param write - `(key, value) => void`, the surface's own save path.
-     */
-    function controlKit(config, write, { compact = false } = {}) {
-      const accent = 'var(--dsh-c-accent, var(--dsw-alias-brand-primary, var(--dsh-combo-control-accent, #10b981)))'
-      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, #0f172a))'
-      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, #64748b))'
-      const itemBg = compact
-        ? 'transparent'
-        : 'var(--dsh-c-item-bg, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.04)))'
-      const itemBorder = compact
-        ? 'transparent'
-        : 'var(--dsh-c-item-border, var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.12)))'
-      const cardBg = 'var(--dsh-c-card-bg, var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.85)))'
-      const cardBorder = 'var(--dsh-c-card-border, var(--dsw-alias-border-l2, rgba(125, 125, 125, 0.15)))'
-
-      const range = (key, label, min, max, step, unit = '', desc = '') => {
-        const val = typeof config[key] === 'number' && Number.isFinite(config[key]) ? config[key] : min
-        const pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100))
-        const formatValue = (k, v) => {
-          if (k === 'particleCount' && v === 0) return '自动'
-          if (k === 'expireMs') {
-            if (v === 0) return compact ? '无限' : '无限 (永不清零)'
-            if (v >= 60000 && v % 60000 === 0) return compact ? `${v / 60000}m` : `${v / 60000} 分钟`
-            return compact ? `${v / 1000}s` : `${v / 1000} 秒`
-          }
-          if (k === 'timerMs') {
-            if (v >= 60000 && v % 60000 === 0) return compact ? `${v / 60000}m` : `${v / 60000} 分钟`
-            return compact ? `${v / 1000}s` : `${v / 1000} 秒`
-          }
-          return `${v}${unit}`
-        }
-        const expirePresets = compact
-          ? [
-              { label: '∞ 无限', value: 0 },
-              { label: '5s', value: 5000 },
-              { label: '10s', value: 10000 },
-              { label: '30s', value: 30000 },
-              { label: '60s', value: 60000 },
-            ]
-          : [
-              { label: '∞ 无限 (永不清零)', value: 0 },
-              { label: '5 秒', value: 5000 },
-              { label: '10 秒', value: 10000 },
-              { label: '30 秒', value: 30000 },
-              { label: '60 秒', value: 60000 },
-              { label: '5 分钟', value: 300000 },
-            ]
-
-        if (compact) {
-          return h('div', { key, style: { margin: '4px 0 6px' } },
-            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' } },
-              h('span', { style: { fontSize: '11px', fontWeight: 500, color: textPrimary } }, label),
-              h('span', {
-                style: {
-                  fontSize: '10px',
-                  fontWeight: 600,
-                  color: accent,
-                  fontVariantNumeric: 'tabular-nums',
-                },
-              }, formatValue(key, val)),
-            ),
-            h('input', {
-              type: 'range',
-              min,
-              max,
-              step,
-              value: val,
-              'aria-label': label,
-              'data-dsh-combo-setting': key,
-              className: 'dsh-combo-slider',
-              style: {
-                width: '100%',
-                accentColor: accent,
-                cursor: 'pointer',
-                margin: '2px 0 0',
-                background: `linear-gradient(to right, ${accent} ${pct}%, rgba(125, 125, 125, 0.18) ${pct}%)`,
-                borderRadius: '999px',
-                height: '4px',
-              },
-              onChange: event => write(key, Number(event.target.value)),
-            }),
-            key === 'expireMs' && h('div', {
-              key: 'expire-presets',
-              style: { display: 'flex', gap: '4px', flexWrap: 'wrap', margin: '4px 0 2px' },
-            },
-              expirePresets.map(p => {
-                const isSelected = val === p.value
-                return h('button', {
-                  key: `exp-${p.value}`,
-                  type: 'button',
-                  onClick: (e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    write(key, p.value)
-                  },
-                  style: {
-                    padding: '2px 7px',
-                    fontSize: '9px',
-                    borderRadius: '4px',
-                    border: `1px solid ${isSelected ? accent : 'rgba(125, 125, 125, 0.2)'}`,
-                    background: isSelected ? 'var(--dsh-c-accent-bg, rgba(16, 185, 129, 0.16))' : 'transparent',
-                    color: isSelected ? accent : textSecondary,
-                    fontWeight: isSelected ? 600 : 400,
-                    cursor: 'pointer',
-                  },
-                }, p.label)
-              })
-            ),
-          )
-        }
-        return h('label', {
-          key,
-          style: {
-            display: 'block',
-            margin: '8px 0',
-            padding: '10px 14px',
-            background: itemBg,
-            borderRadius: '10px',
-            border: `1px solid ${itemBorder}`,
-            transition: 'all 160ms ease',
-          },
-        },
-          h('div', {
-            style: {
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '6px',
-            },
-          },
-            h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 } },
-              h('span', { style: { fontSize: '13px', fontWeight: 500, color: textPrimary } }, label),
-              desc ? h('span', { style: { fontSize: '11px', color: textSecondary, lineHeight: 1.4 } }, desc) : null),
-            h('span', {
-              style: {
-                fontSize: '11px',
-                fontWeight: 600,
-                fontVariantNumeric: 'tabular-nums',
-                color: accent,
-                background: 'var(--dsh-c-accent-bg, rgba(16, 185, 129, 0.12))',
-                padding: '2px 8px',
-                borderRadius: '6px',
-                border: '1px solid rgba(16, 185, 129, 0.25)',
-                whiteSpace: 'nowrap',
-              },
-            }, formatValue(key, val)),
-          ),
-          h('input', {
-            type: 'range',
-            min,
-            max,
-            step,
-            value: val,
-            'aria-label': label,
-            'data-dsh-combo-setting': key,
-            className: 'dsh-combo-slider',
-            style: {
-              width: '100%',
-              accentColor: accent,
-              cursor: 'pointer',
-              margin: '4px 0 2px',
-              background: `linear-gradient(to right, ${accent} ${pct}%, var(--dsh-c-badge-bg, rgba(125,125,125,0.18)) ${pct}%)`,
-              borderRadius: '999px',
-              height: '6px',
-            },
-            onChange: event => write(key, Number(event.target.value)),
-          }),
-          key === 'expireMs' && h('div', {
-            key: 'expire-presets',
-            style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' },
-          },
-            expirePresets.map(p => {
-              const isSelected = val === p.value
-              return h('button', {
-                key: `exp-${p.value}`,
-                type: 'button',
-                onClick: (e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  write(key, p.value)
-                },
-                style: {
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  borderRadius: '6px',
-                  border: `1px solid ${isSelected ? accent : itemBorder}`,
-                  background: isSelected ? 'var(--dsh-c-accent-bg, rgba(16, 185, 129, 0.16))' : 'transparent',
-                  color: isSelected ? accent : textSecondary,
-                  fontWeight: isSelected ? 600 : 400,
-                  cursor: 'pointer',
-                  transition: 'all 120ms ease',
-                },
-              }, p.label)
-            })
-          ),
-        )
-      }
-
-      const toggle = (key, label, desc = '') => {
-        const isChecked = Boolean(config[key])
-        if (compact) {
-          return h('label', {
-            key,
-            style: {
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              margin: '4px 0',
-              cursor: 'pointer',
-              height: '26px',
-            },
-          },
-            h('span', { style: { fontSize: '11px', fontWeight: 500, color: textPrimary } }, label),
-            h('div', {
-              style: {
-                position: 'relative',
-                width: '32px',
-                height: '18px',
-                borderRadius: '999px',
-                background: isChecked ? accent : 'rgba(125, 125, 125, 0.25)',
-                transition: 'all 160ms cubic-bezier(0.16, 1, 0.3, 1)',
-                flexShrink: 0,
-                boxShadow: isChecked ? '0 0 6px rgba(16, 185, 129, 0.3)' : 'none',
-              },
-            },
-              h('input', {
-                type: 'checkbox',
-                checked: isChecked,
-                'aria-label': label,
-                'data-dsh-combo-setting': key,
-                style: { position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, margin: 0, cursor: 'pointer', zIndex: 2 },
-                onChange: event => write(key, event.target.checked),
-              }),
-              h('span', {
-                style: {
-                  position: 'absolute',
-                  top: '2px',
-                  left: '2px',
-                  width: '14px',
-                  height: '14px',
-                  borderRadius: '50%',
-                  background: '#ffffff',
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
-                  transform: isChecked ? 'translateX(14px)' : 'translateX(0px)',
-                  transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
-                  pointerEvents: 'none',
-                },
-              }),
-            ),
-          )
-        }
-        return h('label', {
-          key,
-          style: {
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '14px',
-            margin: '8px 0',
-            padding: '10px 14px',
-            background: itemBg,
-            borderRadius: '10px',
-            border: `1px solid ${itemBorder}`,
-            cursor: 'pointer',
-            transition: 'all 160ms ease',
-          },
-        },
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, minWidth: 0 } },
-            h('span', { style: { fontSize: '13px', fontWeight: 500, color: textPrimary } }, label),
-            desc ? h('span', { style: { fontSize: '11px', color: textSecondary, lineHeight: 1.4 } }, desc) : null),
-          h('div', {
-            style: {
-              position: 'relative',
-              width: '40px',
-              height: '22px',
-              borderRadius: '999px',
-              background: isChecked ? accent : 'var(--dsh-c-badge-bg, rgba(125, 125, 125, 0.22))',
-              transition: 'all 200ms cubic-bezier(0.4, 0, 0.2, 1)',
-              flexShrink: 0,
-              boxShadow: isChecked ? '0 0 10px rgba(16, 185, 129, 0.35)' : 'none',
-            },
-          },
-            h('input', {
-              type: 'checkbox',
-              checked: isChecked,
-              'aria-label': label,
-              'data-dsh-combo-setting': key,
-              style: {
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                opacity: 0,
-                margin: 0,
-                cursor: 'pointer',
-                zIndex: 2,
-              },
-              onChange: event => write(key, event.target.checked),
-            }),
-            h('span', {
-              style: {
-                position: 'absolute',
-                top: '2px',
-                left: '2px',
-                width: '18px',
-                height: '18px',
-                borderRadius: '50%',
-                background: '#ffffff',
-                boxShadow: '0 1px 4px rgba(0, 0, 0, 0.3)',
-                transform: isChecked ? 'translateX(18px)' : 'translateX(0px)',
-                transition: 'transform 200ms cubic-bezier(0.4, 0, 0.2, 1)',
-                pointerEvents: 'none',
-              },
-            })))
-      }
-
-      const color = (key, label, fallback, desc = '') => {
-        const currentColor = config[key] || fallback
-        const swatches = ['#9be779', '#00f0ff', '#fbbf24', '#ff5c5c', '#c084fc', '#f5fff0']
-        if (compact) {
-          return h('div', {
-            key,
-            style: {
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              margin: '4px 0',
-              height: '26px',
-            },
-          },
-            h('span', { style: { fontSize: '11px', fontWeight: 500, color: textPrimary } }, label),
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-              h('label', {
-                style: {
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  cursor: 'pointer',
-                  padding: '2px 5px',
-                  borderRadius: '5px',
-                  border: '1px solid var(--dsw-alias-border-l1, rgba(125,125,125,0.2))',
-                  background: 'var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08)))',
-                },
-              },
-                h('span', {
-                  style: {
-                    width: '11px',
-                    height: '11px',
-                    borderRadius: '2px',
-                    background: config[key] || fallback,
-                    display: 'inline-block',
-                    border: '1px solid rgba(0,0,0,0.15)',
-                  },
-                }),
-                h('span', { style: { fontSize: '10px', color: textPrimary } }, config[key] || '默认'),
-                h('input', {
-                  type: 'color',
-                  value: config[key] || fallback,
-                  'aria-label': label,
-                  'data-dsh-combo-setting': key,
-                  style: { opacity: 0, width: 0, height: 0, position: 'absolute', pointerEvents: 'none' },
-                  onChange: event => write(key, event.target.value),
-                }),
-              ),
-              h('button', {
-                type: 'button',
-                onClick: () => write(key, ''),
-                style: {
-                  fontSize: '10px',
-                  padding: '2px 5px',
-                  borderRadius: '4px',
-                  border: '1px solid var(--dsw-alias-border-l1, rgba(125,125,125,0.2))',
-                  background: config[key] === '' ? 'var(--dsw-alias-bg-layer-2, rgba(37,99,235,0.12))' : 'transparent',
-                  color: config[key] === '' ? accent : textSecondary,
-                  cursor: 'pointer',
-                },
-              }, '自动'),
-            ),
-          )
-        }
-        return h('div', {
-          key,
-          style: {
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '12px',
-            margin: '8px 0',
-            padding: '10px 14px',
-            background: itemBg,
-            borderRadius: '10px',
-            border: `1px solid ${itemBorder}`,
-          },
-        },
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, minWidth: '150px' } },
-            h('span', { style: { fontSize: '13px', fontWeight: 500, color: textPrimary } }, label),
-            desc ? h('span', { style: { fontSize: '11px', color: textSecondary } }, desc) : null),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-            h('div', { style: { display: 'flex', gap: '4px', alignItems: 'center' } },
-              swatches.map(swatch => h('button', {
-                key: swatch,
-                type: 'button',
-                title: swatch,
-                onClick: () => write(key, swatch),
-                style: {
-                  width: '16px',
-                  height: '16px',
-                  borderRadius: '50%',
-                  background: swatch,
-                  border: config[key] === swatch ? `2px solid ${accent}` : '1px solid rgba(125,125,125,0.3)',
-                  boxShadow: config[key] === swatch ? `0 0 6px ${accent}` : 'none',
-                  cursor: 'pointer',
-                  padding: 0,
-                },
-              }))),
-            h('label', {
-              style: {
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                cursor: 'pointer',
-                padding: '3px 8px',
-                borderRadius: '6px',
-                background: 'var(--dsh-c-badge-bg, rgba(125,125,125,0.1))',
-                border: `1px solid ${itemBorder}`,
-              },
-            },
-              h('span', {
-                style: {
-                  width: '14px',
-                  height: '14px',
-                  borderRadius: '3px',
-                  background: currentColor,
-                  border: '1px solid rgba(125,125,125,0.3)',
-                  display: 'inline-block',
-                },
-              }),
-              h('span', { style: { fontSize: '11px', fontVariantNumeric: 'tabular-nums', color: textPrimary } }, config[key] || '默认'),
-              h('input', {
-                type: 'color',
-                value: config[key] || fallback,
-                'aria-label': label,
-                'data-dsh-combo-setting': key,
-                style: { opacity: 0, width: 0, height: 0, position: 'absolute', pointerEvents: 'none' },
-                onChange: event => write(key, event.target.value),
-              })),
-            h('button', {
-              type: 'button',
-              onClick: () => write(key, ''),
-              style: {
-                cursor: 'pointer',
-                fontSize: '11px',
-                fontWeight: 500,
-                padding: '3px 8px',
-                borderRadius: '6px',
-                border: `1px solid ${itemBorder}`,
-                background: config[key] === '' ? 'var(--dsh-c-accent-bg, rgba(16, 185, 129, 0.12))' : 'transparent',
-                color: config[key] === '' ? accent : textSecondary,
-                transition: 'all 140ms ease',
-              },
-            }, '自动')))
-      }
-
-      const select = (key, label, options, descOrExtra = '', maybeExtra = null) => {
-        const desc = typeof descOrExtra === 'string' ? descOrExtra : ''
-        const extra = typeof descOrExtra === 'object' && descOrExtra !== null ? descOrExtra : maybeExtra
-        if (compact) {
-          return h('div', {
-            key,
-            style: {
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              margin: '4px 0',
-              gap: '6px',
-              height: '26px',
-            },
-          },
-            h('span', { style: { fontSize: '11px', fontWeight: 500, color: textPrimary, flex: 1, minWidth: 0 } }, label),
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '4px' } },
-              h('select', {
-                value: config[key],
-                'aria-label': label,
-                'data-dsh-combo-setting': key,
-                onChange: event => write(key, event.target.value),
-                style: {
-                  maxWidth: '120px',
-                  padding: '2px 6px',
-                  fontSize: '11px',
-                  fontWeight: 500,
-                  borderRadius: '6px',
-                  border: '1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.2))',
-                  background: 'var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08)))',
-                  color: textPrimary,
-                  cursor: 'pointer',
-                },
-              }, Object.entries(options).map(([value, text]) => h('option', { key: value, value }, text))),
-              extra,
-            ),
-          )
-        }
-        return h('label', {
-          key,
-          style: {
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '14px',
-            margin: '8px 0',
-            padding: '10px 14px',
-            background: itemBg,
-            borderRadius: '10px',
-            border: `1px solid ${itemBorder}`,
-          },
-        },
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: 1 } },
-            h('span', { style: { fontSize: '13px', fontWeight: 500, color: textPrimary } }, label),
-            desc ? h('span', { style: { fontSize: '11px', color: textSecondary, lineHeight: 1.4 } }, desc) : null),
-          h('select', {
-            value: config[key],
-            'aria-label': label,
-            'data-dsh-combo-setting': key,
-            onChange: event => write(key, event.target.value),
-            style: {
-              maxWidth: '180px',
-              padding: '5px 10px',
-              fontSize: '12px',
-              fontWeight: 500,
-              borderRadius: '8px',
-              border: `1px solid ${itemBorder}`,
-              background: 'var(--dsh-c-input-bg, var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08))))',
-              color: textPrimary,
-              cursor: 'pointer',
-              outline: 'none',
-            },
-          },
-            Object.entries(options).map(([value, text]) => h('option', { key: value, value }, text))))
-      }
-
-      const list = (key, label, hint, desc = '') => {
-        if (compact) {
-          return h('div', { key, style: { margin: '4px 0' } },
-            h('span', { style: { display: 'block', fontSize: '11px', fontWeight: 500, color: textPrimary, marginBottom: '2px' } }, label),
-            h('input', {
-              type: 'text',
-              value: Array.isArray(config[key]) ? config[key].join(', ') : '',
-              'aria-label': label,
-              'data-dsh-combo-setting': key,
-              placeholder: hint,
-              style: {
-                width: '100%',
-                padding: '4px 6px',
-                fontSize: '11px',
-                boxSizing: 'border-box',
-                borderRadius: '5px',
-                border: '1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.2))',
-                background: 'var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08)))',
-                color: textPrimary,
-                outline: 'none',
-              },
-              onChange: event => write(key, event.target.value),
-            }),
-          )
-        }
-        const currentTools = Array.isArray(config[key]) ? config[key] : []
-        const currentText = currentTools.join(', ')
-        const commonTools = ['bash', 'edit', 'read', 'todo_write', 'web_search']
-        const toggleTool = (tool) => {
-          const next = [...currentTools]
-          const idx = next.indexOf(tool)
-          if (idx >= 0) next.splice(idx, 1)
-          else next.push(tool)
-          write(key, next.join(', '))
-        }
-
-        return h('div', {
-          key,
-          style: {
-            display: 'block',
-            margin: '8px 0',
-            padding: '12px 14px',
-            background: itemBg,
-            borderRadius: '10px',
-            border: `1px solid ${itemBorder}`,
-          },
-        },
-          h('div', { style: { marginBottom: '8px' } },
-            h('span', { style: { display: 'block', fontSize: '13px', fontWeight: 500, color: textPrimary } }, label),
-            desc ? h('span', { style: { display: 'block', fontSize: '11px', color: textSecondary, marginTop: '2px' } }, desc) : null),
-          h('input', {
-            type: 'text',
-            value: currentText,
-            'aria-label': label,
-            'data-dsh-combo-setting': key,
-            placeholder: hint,
-            style: {
-              width: '100%',
-              padding: '8px 12px',
-              fontSize: '12px',
-              boxSizing: 'border-box',
-              borderRadius: '8px',
-              border: `1px solid ${itemBorder}`,
-              background: 'var(--dsh-c-input-bg, var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08))))',
-              color: textPrimary,
-              outline: 'none',
-              fontVariantNumeric: 'tabular-nums',
-            },
-            onChange: event => write(key, event.target.value),
-          }),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
-            h('span', { style: { fontSize: '11px', color: textSecondary } }, '快捷过滤推荐:'),
-            commonTools.map(tool => {
-              const active = currentTools.includes(tool)
-              return h('button', {
-                key: tool,
-                type: 'button',
-                onClick: () => toggleTool(tool),
-                style: {
-                  fontSize: '11px',
-                  fontVariantNumeric: 'tabular-nums',
-                  padding: '2px 8px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  border: active ? `1px solid ${accent}` : `1px solid ${itemBorder}`,
-                  background: active ? 'var(--dsh-c-accent-bg, rgba(16, 185, 129, 0.15))' : 'var(--dsh-c-badge-bg, rgba(125,125,125,0.06))',
-                  color: active ? accent : textSecondary,
-                  fontWeight: active ? 600 : 400,
-                  transition: 'all 140ms ease',
-                },
-              }, `${active ? '✓ ' : '+ '}${tool}`)
-            })))
-      }
-
-      const group = (title, ...children) => h('div', {
-        key: `group-${title}`,
-        style: {
-          margin: '10px 0 6px',
-          padding: '0 2px',
-        },
-      },
-        h('div', {
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            marginBottom: '6px',
-          },
-        },
-          h('span', {
-            style: {
-              fontSize: '10px',
-              fontWeight: 700,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              color: textSecondary,
-            },
-          }, title),
-          h('div', {
-            style: {
-              flex: 1,
-              height: '1px',
-              background: 'var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15))',
-            },
-          })),
-        children)
-
-      const section = (title, ...controls) => {
-        const meta = SECTION_META[title] || { icon: '⚙️', desc: '' }
-        return h('div', {
-          key: title,
-          'data-dsh-combo-section': title,
-          style: {
-            background: cardBg,
-            border: `1px solid ${cardBorder}`,
-            borderRadius: '16px',
-            padding: '16px 18px 14px',
-            margin: '14px 0',
-            boxShadow: 'var(--dsh-c-shadow, 0 4px 20px -2px rgba(0,0,0,0.05))',
-            backdropFilter: 'blur(16px)',
-          },
-        },
-          h('div', {
-            style: {
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              paddingBottom: '12px',
-              marginBottom: '10px',
-              borderBottom: `1px solid ${itemBorder}`,
-            },
-          },
-            h('div', {
-              style: {
-                width: '32px',
-                height: '32px',
-                borderRadius: '10px',
-                background: 'var(--dsh-c-accent-bg, rgba(16, 185, 129, 0.12))',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '16px',
-                flexShrink: 0,
-              },
-            }, meta.icon),
-            h('div', { style: { minWidth: 0, flex: 1 } },
-              h('h3', {
-                style: {
-                  margin: 0,
-                  fontSize: '14px',
-                  fontWeight: 600,
-                  color: textPrimary,
-                  letterSpacing: '-0.01em',
-                },
-              }, title),
-              meta.desc ? h('p', {
-                style: {
-                  margin: '2px 0 0',
-                  fontSize: '11px',
-                  color: textSecondary,
-                  lineHeight: 1.4,
-                },
-              }, meta.desc) : null)),
-          controls)
-      }
-
-      return { range, toggle, color, section, select, list, group }
+    function settingsText(translate, key) {
+      const translated = typeof translate === 'function' ? translate(key) : undefined
+      return translated && translated !== key ? translated : (SETTINGS_COPY[key]?.[0] ?? zhDict[key] ?? key)
     }
 
-/** Numeric ranges this page edits; the two delays are not on the gear panel. */
-    const PAGE_RANGES = { ...CUSTOM_RANGES, expireMs: [0, 600000], pinPromptMs: [0, 60000] }
-    /** Switches, including the one that decides whether a HUD exists at all. */
-    const PAGE_SWITCHES = ['enabled', 'includeSubagents', 'showToolName', 'particles', 'shake', 'showGain', 'showTimer']
-    const OPTIONAL_SWITCHES = ['screenVignette', 'recapCard', 'showMilestones', 'showCrit']
+    const ACTIVITY_LABELS = { '思考': 'ui.thinking', '输出': 'ui.output', '工具': 'ui.tool', '子智能体': 'ui.subagent' }
+    function localizedActivity(activity, translate) {
+      const parts = activity.split(': ')
+      return parts.map((part) => Object.hasOwn(ACTIVITY_LABELS, part) ? settingsText(translate, ACTIVITY_LABELS[part]) : part).join(': ')
+    }
 
-    /**
-     * Coerce one Host config section into values the controls can draw: a
-     * hand-edited patch must never hand a range a string or a select a stale
-     * enum member.
-     *
-     * @param raw - the namespace's current value, or anything else.
-     * @returns every field this page edits, at a value it can render.
-     */
+    function cleanToolNames(raw) {
+      const names = Array.isArray(raw) ? raw : String(raw ?? '').split(/[,，\s]+/)
+      return [...new Set(names.filter((name) => typeof name === 'string').map((name) => name.trim().toLowerCase()).filter(Boolean))]
+    }
+
     function pageConfig(raw) {
-      const source = raw !== null && typeof raw === 'object' ? raw : {}
-      const unwrapped = {}
-      for (const [key, value] of Object.entries(source)) {
-        unwrapped[key] = value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+      const source = raw && typeof raw === 'object' ? raw : {}
+      const fields = {}
+      for (const key of Object.keys(CONFIG_DEFAULTS)) {
+        const value = source[key]
+        fields[key] = value && typeof value.get === 'function' ? value.get() : value
       }
-      const config = { ...CONFIG_DEFAULTS, ...cleanAppearance(unwrapped) }
-      for (const [key, [min, max]] of Object.entries(PAGE_RANGES)) {
-        const parsed = Number(unwrapped[key])
-        config[key] = Number.isFinite(parsed) ? Math.min(Math.max(parsed, min), max) : CONFIG_DEFAULTS[key]
+      for (const key of Object.keys(CUSTOM_RANGES)) {
+        if (typeof fields[key] === 'string' && fields[key].trim()) fields[key] = Number(fields[key])
       }
-      for (const key of PAGE_SWITCHES) config[key] = unwrapped[key] !== false
-      for (const key of OPTIONAL_SWITCHES) config[key] = unwrapped[key] === true
-      // Sound is the one switch that defaults off: an accidental beep is worse
-      // than a missing one.
-      config.sound = unwrapped.sound === true
-      config.soundTheme = Object.hasOwn(SOUND_THEMES, unwrapped.soundTheme) ? unwrapped.soundTheme : CONFIG_DEFAULTS.soundTheme
-      config.comboMode = Object.hasOwn(COMBO_MODES, unwrapped.comboMode) ? unwrapped.comboMode : CONFIG_DEFAULTS.comboMode
-      config.preset = Object.hasOwn(PRESETS, unwrapped.preset) ? unwrapped.preset : (LEGACY_PRESETS[unwrapped.preset] ?? CONFIG_DEFAULTS.preset)
-      config.colorTheme = Object.hasOwn(COLOR_THEMES, unwrapped.colorTheme) ? unwrapped.colorTheme : CONFIG_DEFAULTS.colorTheme
-      config.excludeTools = Array.isArray(unwrapped.excludeTools) ? unwrapped.excludeTools.map(String) : []
+      const config = { ...CONFIG_DEFAULTS, ...cleanAppearance(fields) }
+      for (const [key, fallback] of Object.entries(CONFIG_DEFAULTS)) {
+        if (typeof fallback !== 'boolean') continue
+        if (fields[key] === true || fields[key] === 'true') config[key] = true
+        else if (fields[key] === false || fields[key] === 'false') config[key] = false
+      }
+      config.excludeTools = Array.isArray(fields.excludeTools) ? cleanToolNames(fields.excludeTools) : []
       return config
     }
 
-    /** Split the list editor's text into tool names. */
-    function splitTools(text) {
-      return String(text).split(/[,\s]+/).map((part) => part.trim()).filter((part) => part !== '')
-    }
-
     const CONFIG_PAGE_CSS = `
-.dsh-combo-window {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 880px;
-  min-width: min(100%, 720px);
-  margin: 0 auto;
-  border-radius: 16px;
-  border: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.2));
-  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1, #1e293b));
-  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.35);
-  overflow: hidden;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  color: var(--dsw-alias-label-primary, #f8fafc);
-  box-sizing: border-box;
-  transition: all 200ms ease;
+.dsh-combo-surface {
+  --combo-bg: var(--dsw-alias-bg-layer-1, #fff);
+  --combo-subtle: var(--dsw-alias-bg-module-platform, #f4f5f7);
+  --combo-border: var(--dsw-alias-border-l1, #d8dce3);
+  --combo-text: var(--dsw-alias-label-primary, #152032);
+  --combo-muted: var(--dsw-alias-label-secondary, #546174);
+  --combo-brand: var(--dsw-alias-brand-primary, #245dcc);
+  --combo-on-brand: var(--dsw-alias-label-primary-inverted, var(--dsw-alias-label-on-brand, #fff));
+  --combo-selection: color-mix(in srgb, var(--combo-brand) 12%, var(--combo-bg));
+  color: var(--combo-text);
+  font: 400 13px/1.5 var(--dsw-font-sans, system-ui, sans-serif);
+  text-align: start;
 }
-
-.dsh-combo-titlebar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 48px;
-  padding: 0 18px;
-  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08));
-  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
-  user-select: none;
-  box-sizing: border-box;
+.dsh-combo-surface *, .dsh-combo-surface *::before, .dsh-combo-surface *::after { box-sizing: border-box; }
+.dsh-combo-surface :is(button, input, select) { font: inherit; }
+.dsh-combo-surface :is(button, input, select, summary):focus-visible,
+.dsh-combo-gear:focus-visible { outline: 2px solid var(--combo-brand); outline-offset: 2px; }
+.dsh-combo-surface h2, .dsh-combo-surface h3, .dsh-combo-surface p { margin: 0; }
+.dsh-combo-window { container: dsh-combo-settings / inline-size; }
+.dsh-combo-frame { display: grid; border: 1px solid var(--combo-border); border-radius: 14px; background: var(--combo-bg); }
+.dsh-combo-header, .dsh-combo-footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 18px; min-width: 0;
 }
-
-.dsh-combo-body {
-  display: flex;
-  min-height: 540px;
-  box-sizing: border-box;
+.dsh-combo-header { border-bottom: 1px solid var(--combo-border); }
+.dsh-combo-header h2 { font-size: 16px; font-weight: 650; }
+.dsh-combo-window .dsh-combo-header { padding: 18px; }
+.dsh-combo-heading, .dsh-combo-master { display: flex; align-items: center; gap: 10px; }
+.dsh-combo-heading h2 { font-size: 19px; line-height: 1.3; letter-spacing: -.025em; }
+.dsh-combo-mark {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px;
+  background: linear-gradient(140deg, #263548, #101a28); color: #b5efbb;
 }
-
-.dsh-combo-sidebar {
-  width: 200px;
-  min-width: 200px;
-  max-width: 200px;
-  flex-shrink: 0;
-  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05)));
-  border-right: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
-  padding: 16px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  box-sizing: border-box;
+.dsh-combo-master { color: var(--combo-text); font-size: 12px; font-weight: 600; cursor: pointer; }
+.dsh-combo-header p, .dsh-combo-hint { font-size: 12px; color: var(--combo-muted); }
+.dsh-combo-layout { min-width: 0; }
+.dsh-combo-nav {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 8px 12px; border-bottom: 1px solid var(--combo-border);
 }
-
-.dsh-combo-nav-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary, #94a3b8);
-  background: transparent;
-  border: 1px solid transparent;
-  cursor: pointer;
-  text-align: left;
-  transition: all 160ms cubic-bezier(0.16, 1, 0.3, 1);
-  width: 100%;
-  box-sizing: border-box;
+.dsh-combo-surface .dsh-combo-nav-item {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 9px;
+  color: var(--combo-muted); background: transparent; border: 1px solid transparent;
+  border-radius: 7px; cursor: pointer; text-align: start;
 }
-.dsh-combo-nav-item:hover {
-  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
-  color: var(--dsw-alias-label-primary, #ffffff);
-  transform: translateX(2px);
+.dsh-combo-nav-item:hover { background: var(--combo-subtle); }
+.dsh-combo-surface .dsh-combo-nav-item.active,
+.dsh-combo-surface button.dsh-combo-option[aria-pressed="true"] {
+  color: var(--combo-text); background: var(--combo-selection); border-color: color-mix(in srgb, var(--combo-brand) 43%, var(--combo-border));
 }
-.dsh-combo-nav-item.active {
-  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
-  border-color: var(--dsw-alias-border-l1, rgba(37, 99, 235, 0.3));
-  color: var(--dsw-alias-brand-primary, #38bdf8);
-  font-weight: 600;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.15);
+.dsh-combo-window .dsh-combo-nav-item { font-weight: 550; justify-content: center; padding-inline: 12px; }
+.dsh-combo-workbench {
+  display: grid; align-items: start; gap: 16px; padding: 16px; min-width: 0;
+  background: color-mix(in srgb, var(--combo-subtle) 52%, var(--combo-bg));
 }
-
-.dsh-combo-content {
-  flex: 1;
-  min-width: 0;
-  width: calc(100% - 200px);
-  padding: 20px 24px 32px;
-  overflow-y: auto;
-  max-height: min(680px, calc(100vh - 120px));
-  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1, transparent));
-  box-sizing: border-box;
+.dsh-combo-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; container: combo-fields / inline-size; }
+.dsh-combo-fields { display: grid; gap: 12px; min-width: 0; }
+.dsh-combo-group { border: 1px solid var(--combo-border); border-radius: 10px; min-width: 0; background: var(--combo-bg); }
+.dsh-combo-group h3 { padding: 9px 12px; font-size: 12px; font-weight: 650; color: var(--combo-muted); background: var(--combo-subtle); border-radius: 9px 9px 0 0; }
+.dsh-combo-field {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px;
+  min-width: 0; padding: 8px 12px; border-top: 1px solid var(--combo-border);
 }
-
-.dsh-combo-tab-pane {
-  animation: dshcombo-tab-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.dsh-combo-window .dsh-combo-group h3 {
+  padding: 12px 14px; font-size: 14px; color: var(--combo-text); background: transparent;
 }
-@keyframes dshcombo-tab-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.dsh-combo-window .dsh-combo-field { padding: 10px 14px; gap: 7px 10px; }
+.dsh-combo-window .dsh-combo-field:has([data-idle-preset]) { justify-content: flex-start; border-top: 0; padding-top: 0; }
+label.dsh-combo-field { cursor: pointer; }
+.dsh-combo-detail { border-top: 1px solid var(--combo-border); }
+.dsh-combo-detail summary { color: var(--combo-muted); padding: 9px 14px; cursor: pointer; font-size: 12px; }
+.dsh-combo-detail[open] > summary { color: var(--combo-text); }
+.dsh-combo-field strong { display: block; font-weight: 600; }
+.dsh-combo-field small { display: block; color: var(--combo-muted); max-width: 38ch; font-size: 11px; }
+.dsh-combo-field:has(:disabled) { opacity: .65; }
+.dsh-combo-field :is(input[type=range], input[type=checkbox]) { accent-color: var(--combo-brand); }
+.dsh-combo-field input[type=range] { display: block; width: 100%; margin: 0; }
+.dsh-combo-field input[type=checkbox] { margin: 0; width: 16px; height: 16px; cursor: pointer; }
+.dsh-combo-window input[role=switch] {
+  appearance: none; display: inline-grid; align-items: center; flex: none;
+  width: 34px; height: 20px; margin: 0; padding: 2px; border-radius: 12px;
+  border: 1px solid var(--combo-muted); background: var(--combo-subtle); cursor: pointer;
 }
-
-.dsh-combo-card {
-  border: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.18));
-  border-radius: 14px;
-  padding: 16px 20px;
-  margin-bottom: 16px;
-  background: var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05));
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  transition: all 180ms ease;
-  box-sizing: border-box;
+.dsh-combo-window input[role=switch]::before {
+  content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--combo-muted);
 }
-.dsh-combo-card:hover {
-  border-color: var(--dsw-alias-border-l2, rgba(125, 125, 125, 0.3));
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+.dsh-combo-window input[role=switch]:checked { background: var(--combo-brand); border-color: var(--combo-brand); }
+.dsh-combo-window input[role=switch]:checked::before { background: var(--combo-on-brand); justify-self: end; }
+.dsh-combo-window input[role=switch]:disabled { opacity: .6; cursor: default; }
+.dsh-combo-choices, .dsh-combo-inputs, .dsh-combo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dsh-combo-inputs, .dsh-combo-choices { flex: 1 0 100%; }
+.dsh-combo-corners { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dsh-combo-inputs input[type=text], .dsh-combo-inputs select, .dsh-combo-simulator select {
+  min-height: 31px; min-width: 0; padding: 3px 7px; color: var(--combo-text); background: var(--combo-bg);
+  border: 1px solid var(--combo-border); border-radius: 6px;
 }
-.dsh-combo-card-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary, #f8fafc);
-  margin-bottom: 12px;
+.dsh-combo-inputs input[type=text] { flex: 1 1 90px; }
+.dsh-combo-inputs input[aria-invalid=true] { border-color: var(--dsw-alias-danger-primary, #b43137); }
+.dsh-combo-inputs input[type=color] { width: 34px; height: 31px; padding: 3px; background: var(--combo-bg); border: 1px solid var(--combo-border); border-radius: 6px; cursor: pointer; }
+.dsh-combo-window [data-field=comboMode] .dsh-combo-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dsh-combo-window [data-field=comboMode] button { justify-content: center; min-height: 42px; line-height: 1.25; }
+.dsh-combo-window [data-field=colorTheme] .dsh-combo-choices {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr));
 }
-
-.dsh-combo-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 20px;
-  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08));
-  border-top: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
-  flex-wrap: wrap;
-  gap: 12px;
-  box-sizing: border-box;
+.dsh-combo-window [data-field=colorTheme] button { display: grid; width: 100%; padding: 6px; font-size: 12px; text-align: start; }
+.dsh-combo-swatch { display: flex; height: 7px; overflow: hidden; border-radius: 2px; }
+.dsh-combo-swatch i { flex: 1; }
+.dsh-combo-value { color: var(--combo-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dsh-combo-surface :is(.dsh-combo-button, .dsh-combo-option) {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 31px; padding: 4px 9px;
+  color: var(--combo-text); background: var(--combo-bg); border: 1px solid var(--combo-border); border-radius: 7px; cursor: pointer;
 }
-
-.dsh-combo-simulator {
-  position: relative;
-  border-radius: 14px;
-  background: radial-gradient(ellipse at 50% 25%, #1e293b 0%, #0f172a 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 8px 24px -4px rgba(0, 0, 0, 0.45);
-  overflow: hidden;
-  margin-bottom: 18px;
-  padding: 14px 18px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  user-select: none;
-  box-sizing: border-box;
+.dsh-combo-surface :is(.dsh-combo-button, .dsh-combo-option):hover:enabled { background: var(--combo-subtle); }
+.dsh-combo-surface :is(.dsh-combo-button, .dsh-combo-option):disabled { cursor: default; opacity: .5; }
+.dsh-combo-surface .dsh-combo-button.primary, .dsh-combo-surface .dsh-combo-button.primary:hover:enabled {
+  background: var(--combo-brand); color: var(--combo-on-brand); border-color: var(--combo-brand);
 }
-
-.dsh-combo-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  outline: none;
-  margin: 6px 0 2px;
-  cursor: pointer;
-  transition: all 0.2s ease;
+.dsh-combo-surface .dsh-combo-button.primary:disabled {
+  opacity: 1; color: var(--combo-muted); background: var(--combo-subtle); border-color: var(--combo-border);
 }
-@keyframes dshcombo-recap-pop {
-  0% { transform: scale(0.85); opacity: 0; }
-  50% { transform: scale(1.04); }
-  100% { transform: scale(1); opacity: 1; }
+.dsh-combo-surface .dsh-combo-button.quiet { border-color: transparent; background: transparent; color: var(--combo-muted); }
+.dsh-combo-footer { border-top: 1px solid var(--combo-border); border-radius: 0 0 13px 13px; background: var(--combo-bg); }
+.dsh-combo-frame > .dsh-combo-footer { position: sticky; bottom: 0; z-index: 2; }
+.dsh-combo-frame > .dsh-combo-footer [role=status] { display: inline-flex; gap: 7px; align-items: center; }
+.dsh-combo-frame > .dsh-combo-footer [role=status]::before { content: ''; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--combo-muted); }
+.dsh-combo-frame > .dsh-combo-footer [data-pending=true]::before { background: var(--combo-brand); }
+.dsh-combo-frame > .dsh-combo-footer [data-dsh-combo-notice=error]::before { background: currentColor; }
+.dsh-combo-footer [data-dsh-combo-notice=error] { color: var(--dsw-alias-danger-primary, #b43137); }
+.dsh-combo-simulator { min-width: 0; background: var(--combo-bg); border: 1px solid var(--combo-border); border-radius: 10px; }
+.dsh-combo-simulator .dsh-combo-preview-heading, .dsh-combo-preview-toggle {
+  display: flex; align-items: center; gap: 8px; padding: 11px 13px; color: var(--combo-text); font-size: 14px; font-weight: 650;
 }
-@keyframes dshcombo-vignette-pulse {
-  0%, 100% { opacity: 0.55; }
-  50% { opacity: 0.95; }
+.dsh-combo-simulator .dsh-combo-preview-heading { display: none; }
+.dsh-combo-preview-toggle { width: 100%; border: 0; background: transparent; cursor: pointer; }
+.dsh-combo-chevron { margin-inline-start: auto; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.dsh-combo-preview-toggle[aria-expanded=true] .dsh-combo-chevron { transform: rotate(225deg); }
+.dsh-combo-preview-body { padding: 0 12px 12px; }
+.dsh-combo-preview-body[data-expanded=false] { display: none; }
+.dsh-combo-preview-stage {
+  position: relative; isolation: isolate; display: flex; height: 154px; min-width: 0; overflow: hidden;
+  border-radius: 7px 7px 0 0; color: #f4f7fb; background-color: #101b29;
+  background-image: radial-gradient(#91a9bd2e .8px, transparent .85px),
+    radial-gradient(ellipse at 75% 10%, color-mix(in srgb, var(--stage-accent) 12%, transparent), transparent 72%);
+  background-size: 12px 12px, 100% 100%;
 }
-.dsh-combo-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--dsw-alias-brand-primary, #38bdf8);
-  border: 2px solid var(--dsw-alias-bg-base, #ffffff);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
-  cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+.dsh-combo-preview-meter { display: grid; gap: 6px; justify-items: center; max-width: 100%; font-variant-numeric: tabular-nums; }
+.dsh-combo-preview-meter small { color: #e4ebf3; font: 500 16px/1.2 var(--dsw-font-mono, ui-monospace, monospace); }
+.dsh-combo-screen-sample { margin: 0; padding: 0; background: transparent; border: 0; overflow: visible; }
+.dsh-combo-screen-sample small { color: var(--combo-muted); }
+.dsh-combo-preview-caption {
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  padding: 6px 9px; color: #ccd9e6; background: #192838; border-radius: 0 0 7px 7px; font-size: 11px;
 }
-.dsh-combo-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.25);
-  box-shadow: 0 0 10px var(--dsw-alias-brand-primary, #38bdf8);
+.dsh-combo-preview-caption span { display: inline-flex; align-items: center; gap: 5px; }
+.dsh-combo-preview-controls { margin-block: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dsh-combo-preview-controls label { display: grid; gap: 4px; color: var(--combo-muted); font-size: 12px; }
+.dsh-combo-preview-controls select { width: 100%; }
+.dsh-combo-preview-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.dsh-combo-preview-actions .dsh-combo-button { justify-content: center; flex: 1 1 auto; font-size: 12px; }
+.dsh-combo-gear {
+  display: flex; align-items: center; justify-content: center; list-style: none; width: 25px; height: 24px;
+  color: var(--dsw-alias-label-secondary, #546174); cursor: pointer; border-radius: 5px;
+  --combo-brand: var(--dsw-alias-brand-primary, #245dcc);
 }
-.dsh-combo-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--dsw-alias-brand-primary, #38bdf8);
-  border: 2px solid var(--dsw-alias-bg-base, #ffffff);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
-  cursor: pointer;
+.dsh-combo-gear::-webkit-details-marker { display: none; }
+.dsh-combo-gear:hover { background: var(--dsw-alias-bg-module-platform, #edf0f3); }
+.dsh-combo-quick {
+  position: fixed; z-index: 23; display: flex; flex-direction: column;
+  inline-size: min(350px, calc(100vw - 24px)); max-block-size: min(490px, calc(100dvh - 80px));
+  border: 1px solid var(--combo-border); border-radius: 12px; background: var(--combo-bg);
+  box-shadow: 0 6px 28px #0003; overflow: hidden; pointer-events: auto; user-select: text;
 }
-
-.dsh-combo-preset-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
+.dsh-combo-quick .dsh-combo-nav { flex-direction: row; flex-wrap: wrap; padding: 7px 9px; border-inline-end: 0; border-bottom: 1px solid var(--combo-border); }
+.dsh-combo-quick .dsh-combo-fields { overflow: auto; overscroll-behavior: contain; padding: 10px; }
+.dsh-combo-quick .dsh-combo-header, .dsh-combo-quick .dsh-combo-footer { padding: 9px 10px; }
+@container dsh-combo-settings (min-width: 650px) {
+  .dsh-combo-workbench { grid-template-columns: minmax(0, 1fr) clamp(218px, 31%, 340px); }
+  .dsh-combo-simulator { grid-column: 2; grid-row: 1; position: sticky; top: 12px; }
+  .dsh-combo-simulator .dsh-combo-preview-heading { display: flex; }
+  .dsh-combo-preview-toggle { display: none; }
+  .dsh-combo-preview-body[data-expanded=false] { display: block; }
+  .dsh-combo-fieldset { grid-column: 1; grid-row: 1; }
 }
-.dsh-combo-preset-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 12px 10px;
-  border-radius: 12px;
-  border: 1.5px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
-  background: var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05));
-  color: var(--dsw-alias-label-primary, inherit);
-  cursor: pointer;
-  text-align: center;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-  box-sizing: border-box;
+@container combo-fields (min-width: 410px) {
+  .dsh-combo-field:has(input[type=range]) { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(90px, .85fr) auto; }
+  .dsh-combo-field:has(input[type=range]) > .dsh-combo-value { grid-column: 3; grid-row: 1; min-width: 4ch; text-align: end; }
+  .dsh-combo-field:has(input[type=range]) > .dsh-combo-inputs { grid-column: 2; grid-row: 1; }
 }
-.dsh-combo-preset-item:hover {
-  border-color: var(--dsw-alias-brand-primary, #38bdf8);
-  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.15);
+@container dsh-combo-settings (max-width: 520px) {
+  .dsh-combo-window .dsh-combo-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 6px; }
+  .dsh-combo-window .dsh-combo-nav-item { gap: 4px; padding: 4px 2px; font-size: 12px; line-height: 1.25; }
+  .dsh-combo-window .dsh-combo-header, .dsh-combo-window .dsh-combo-footer { padding: 11px; }
+  .dsh-combo-workbench { padding: 9px; gap: 9px; }
+  .dsh-combo-footer .dsh-combo-actions { margin-inline-start: auto; }
+  .dsh-combo-window [data-field=comboMode] button { flex-direction: column; padding: 6px 3px; font-size: 12px; }
 }
-.dsh-combo-preset-item.active {
-  border-color: var(--dsw-alias-brand-primary, #38bdf8);
-  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
-  box-shadow: 0 0 12px rgba(37, 99, 235, 0.25);
+@container dsh-combo-settings (max-width: 350px) {
+  .dsh-combo-window .dsh-combo-nav-item { flex-direction: column; }
+  .dsh-combo-master { gap: 5px; }
 }
-
-.dsh-combo-pos-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.dsh-combo-pos-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  border: 1.5px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.18));
-  background: var(--dsw-alias-bg-layer-1, rgba(125, 125, 125, 0.05));
-  color: var(--dsw-alias-label-secondary, #94a3b8);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.16s ease;
-}
-.dsh-combo-pos-btn:hover {
-  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
-  color: var(--dsw-alias-label-primary, #f8fafc);
-  transform: translateY(-1px);
-}
-.dsh-combo-pos-btn.active {
-  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
-  border-color: var(--dsw-alias-brand-primary, #38bdf8);
-  color: var(--dsw-alias-brand-primary, #38bdf8);
-  font-weight: 600;
-}
-
-.dsh-combo-tab-bar {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 5px;
-  padding: 4px 0 10px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15));
-}
-.dsh-combo-tab-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 7px 4px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 500;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary, #94a3b8);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 160ms cubic-bezier(0.16, 1, 0.3, 1);
-  box-sizing: border-box;
-}
-.dsh-combo-tab-btn:hover {
-  background: var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.1));
-  color: var(--dsw-alias-label-primary, #f8fafc);
-  transform: translateY(-1px);
-}
-.dsh-combo-tab-btn.active {
-  background: var(--dsw-alias-bg-layer-2, rgba(37, 99, 235, 0.15));
-  border-color: var(--dsw-alias-border-l1, rgba(37, 99, 235, 0.35));
-  color: var(--dsw-alias-brand-primary, #38bdf8);
-  font-weight: 600;
-  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.2);
-}
-
+@keyframes dshcombo-recap-pop { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+@keyframes dshcombo-vignette-pulse { 0%, 100% { opacity: .65; } 50% { opacity: 1; } }
+@keyframes dshcombo-rainbow { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
+@keyframes dshcombo-rainbow-hue { from { filter: hue-rotate(0); } to { filter: hue-rotate(360deg); } }
 @keyframes dshcombo-slash-beam {
-  0% { opacity: 0; transform: rotate(-32deg) translate(-140px, -24px) scaleX(0.2); }
-  25% { opacity: 1; transform: rotate(-32deg) translate(0px, 0px) scaleX(1.15); }
-  60% { opacity: 0.95; transform: rotate(-32deg) translate(40px, 10px) scaleX(1); }
-  100% { opacity: 0; transform: rotate(-32deg) translate(130px, 24px) scaleX(0.1); }
+  0% { opacity: 0; transform: rotate(-32deg) translate(-140px, -24px) scaleX(.2); }
+  25% { opacity: 1; transform: rotate(-32deg) scaleX(1.15); }
+  60% { opacity: .95; transform: rotate(-32deg) translate(40px, 10px); }
+  100% { opacity: 0; transform: rotate(-32deg) translate(130px, 24px) scaleX(.1); }
 }
-
 @keyframes dshcombo-cross-flash {
-  0% { opacity: 0; transform: scale(0.2) rotate(0deg); }
+  0% { opacity: 0; transform: scale(.2); }
   25% { opacity: 1; transform: scale(1.4) rotate(45deg); }
-  100% { opacity: 0; transform: scale(0.1) rotate(90deg); }
+  100% { opacity: 0; transform: scale(.1) rotate(90deg); }
 }
-
 @keyframes dshcombo-aura-pulse {
-  0% { opacity: 0; transform: scale(0.4); }
-  30% { opacity: 0.95; transform: scale(1.35); }
-  70% { opacity: 0.8; transform: scale(1.2); }
+  0% { opacity: 0; transform: scale(.4); }
+  30% { opacity: .95; transform: scale(1.35); }
+  70% { opacity: .8; transform: scale(1.2); }
   100% { opacity: 0; transform: scale(1.5); }
 }
-
 @keyframes dshcombo-glitch-slice {
-  0% { opacity: 0; transform: translateX(0); }
-  20% { opacity: 0.95; transform: translateX(-14px); }
-  45% { opacity: 0.9; transform: translateX(12px); }
-  75% { opacity: 0.7; transform: translateX(-6px); }
-  100% { opacity: 0; transform: translateX(0); }
+  0%, 100% { opacity: 0; transform: translateX(0); }
+  20% { opacity: .95; transform: translateX(-14px); }
+  45% { opacity: .9; transform: translateX(12px); }
+  75% { opacity: .7; transform: translateX(-6px); }
 }
 `
 
-    const SIDEBAR_ITEMS = [
-      { id: 'basic', label: '基础设置', icon: '⚙️' },
-      { id: 'effects', label: '特效设置', icon: '✦' },
-      { id: 'appearance', label: '外观风格', icon: '🎨' },
-      { id: 'sound', label: '音效设置', icon: '🔊' },
-      { id: 'display', label: '显示与界面', icon: '🖥️' },
-      { id: 'advanced', label: '高级选项', icon: '🎛️' },
-      { id: 'about', label: '关于插件', icon: 'ℹ️' },
-      { id: 'all', label: '全部设置', icon: '📋' },
+    const SETTINGS_SECTIONS = [
+      ['basic', 'rules', 'basic'],
+      ['appearance', 'appearance', 'appearance'],
+      ['effects', 'effects', 'effects'],
+      ['sound', 'sound', 'sound'],
     ]
 
-    const PRESET_CARDS = [
-      { id: 'particles', name: '晶莹粒子', icon: '🌟', desc: '经典极简微粒飘散' },
-      { id: 'fireworks', name: '绚烂烟花', icon: '🎆', desc: '全向放射星光炸裂' },
-      { id: 'slash', name: '光刃斩击', icon: '⚔️', desc: '45°极速激光刀光切痕' },
-      { id: 'aura', name: '超赛气焰', icon: '🔥', desc: '数字本体翻腾爆气包裹' },
-      { id: 'glitch', name: '赛博故障', icon: '👾', desc: 'RGB色相撕裂与切片' },
-    ]
-
-    const MODE_CARDS = [
-      { id: 'hybrid', name: '混合全开', icon: '⚡', desc: '流式 Token 暴击 + 工具调用全开' },
-      { id: 'tokens', name: '流式 Token', icon: '✍️', desc: '按打字流式输出连续判定' },
-      { id: 'tools', name: '经典工具', icon: '🛠️', desc: '纯工具调用与回合触发连击' },
-    ]
-
-    const POS_OPTIONS = [
-      { id: 'top-left', name: '↖ 左上角' },
-      { id: 'top-right', name: '↗ 右上角' },
-      { id: 'bottom-left', name: '↙ 左下角' },
-      { id: 'bottom-right', name: '↘ 右下角' },
-    ]
-
-    const SOUND_CARDS = [
-      { id: 'blip', name: '轻柔敲击', icon: '🔔', desc: '经典温和纯音，清爽耐听' },
-      { id: 'keyboard', name: '机械轴音', icon: '⌨️', desc: '扎实沉稳的双层 Thock 轴声' },
-      { id: 'bubble', name: '治愈气泡', icon: '🫧', desc: 'Q 弹水滴气泡，治愈解压' },
-      { id: 'arcade', name: '复古街机', icon: '🕹️', desc: '8-Bit 电玩经典五度和弦' },
-      { id: 'laser', name: '未来激光', icon: '⚡', desc: '科幻脉冲下潜激光，极具速度感' },
-      { id: 'melodic', name: '动态音阶', icon: '🎹', desc: '连击越高音调越激昂的旋律' },
-    ]
-
-    /**
-     * Shared settings pane builder for both the HUD gear popover and the full configuration page.
-     */
-    function renderSettingsPanes({
-      activeTab,
-      config,
-      save,
-      previewSound,
-      previewComboHud,
-      setDemoTool,
-      textPrimary,
-      textSecondary,
-      control,
-    }) {
-      const { range, toggle, color, select, list } = control
-
-      const card = (title, ...children) => h('div', {
-        className: 'dsh-combo-card',
-        key: title,
-      },
-        h('div', { className: 'dsh-combo-card-title' }, title),
-        children)
-
-      const tabPane = (id, title, subtitle, ...cards) => h('div', {
-        key: id,
-        className: 'dsh-combo-tab-pane',
-        style: { display: (activeTab === id || activeTab === 'all') ? 'block' : 'none' },
-      },
-        h('h2', { style: { fontSize: '15px', fontWeight: 700, margin: '0 0 4px', color: textPrimary, letterSpacing: '-0.02em' } }, title),
-        h('p', { style: { fontSize: '11px', color: textSecondary, margin: '0 0 14px' } }, subtitle),
-        cards)
-
-      const hiddenSelect = (key, options) => h('select', {
-        key: `hidden-select-${key}`,
-        tabIndex: -1,
-        'data-dsh-combo-setting': key,
-        value: config[key],
-        onChange: (e) => save(key, e.target.value),
-        style: { position: 'absolute', opacity: 0, pointerEvents: 'none', width: 0, height: 0, margin: 0 },
-        'aria-hidden': 'true',
-      }, Object.entries(options).map(([value, text]) => h('option', { key: value, value }, text)))
-
-      return [
-        // Tab 1: basic 基础设置
-        tabPane('basic', '基础设置', '设置连击判定模式、倒计时进度条与触发节奏',
-          card('连击行为与判定模式',
-            toggle('enabled', '显示连击 HUD', '大模型输出或调用工具时呈现悬浮计数窗'),
-            toggle('includeSubagents', '计入子智能体输出', '将子智能体（Subagent/Teammate）的思考、工具调用与流式输出也计入主会话连击'),
-            h('div', { key: 'mode-grid', style: { margin: '8px 0 6px' } },
-              h('span', { style: { display: 'block', fontSize: '12px', fontWeight: 500, color: textSecondary, marginBottom: '6px' } }, '连击判定模式:'),
-              h('div', { className: 'dsh-combo-preset-grid' },
-                MODE_CARDS.map(m => {
-                  const active = (config.comboMode || 'hybrid') === m.id
-                  return h('div', {
-                    key: m.id,
-                    className: `dsh-combo-preset-item ${active ? 'active' : ''}`,
-                    onClick: () => save('comboMode', m.id),
-                  },
-                    h('span', { style: { fontSize: '18px', marginBottom: '2px' } }, m.icon),
-                    h('strong', { style: { fontSize: '12px', color: active ? 'var(--dsw-alias-brand-primary, #38bdf8)' : textPrimary } }, m.name),
-                    h('span', { style: { fontSize: '10px', color: textSecondary, marginTop: '2px' } }, m.desc))
-                }))),
-            hiddenSelect('comboMode', COMBO_MODES),
-            range('tokensPerCombo', 'Token 连击比率', 1, 50, 1, ' Token/次', '流式打字输出时每多少个 Token 计为一次连击')),
-          card('倒计时条管理',
-            toggle('showTimer', '显示倒计时进度条', '在悬浮窗顶部展示本轮连击有效期的收缩条'),
-            range('timerMs', '倒计时条时长', 1000, 60000, 1000, ' ms', '单次连击完成后倒计时条耗尽的时长'),
-            range('barHeight', '进度条粗细高度', 2, 16, 1, ' px', '连击倒计时进度条的高度粗细')),
-          card('触发与节奏规则',
-            range('powerThreshold', '特效触发门槛', 0, 100, 1, ' 次', '连击达到多少次后才开始迸发粒子或特效'),
-            range('effectFrequency', '特效触发频率', 1, 20, 1, ' 次/回', '每隔多少次连击触发一次特效冲击'),
-            range('expireMs', '空闲重置时间', 0, 600000, 1000, ' ms', '闲置超过该时长自动重置连击，倒计时条同步倒数归零；设为 0 为无限模式（永不清零）'),
-            range('pinPromptMs', '保留连击提示时长', 0, 60000, 500, ' ms', '一轮对话结束后，提供「固定连击」的悬浮倒计时'))),
-
-        // Tab 2: effects 特效设置
-        tabPane('effects', '特效设置', '支持多种连击特效与物理微动震颤，实时动态预览',
-          card('连击视觉特效预设',
-            toggle('particles', '启用粒子特效', '连击达到门槛时向四周喷射动态粒子'),
-            h('div', { key: 'fx-grid', style: { margin: '10px 0 8px' } },
-              h('span', { style: { display: 'block', fontSize: '12px', fontWeight: 500, color: textSecondary, marginBottom: '8px' } }, '选择特效视觉主题 (点击即时生效):'),
-              h('div', { className: 'dsh-combo-preset-grid' },
-                PRESET_CARDS.map(p => {
-                  const active = config.preset === p.id
-                  return h('div', {
-                    key: p.id,
-                    className: `dsh-combo-preset-item ${active ? 'active' : ''}`,
-                    onClick: () => {
-                      save('preset', p.id)
-                      if (setDemoTool) setDemoTool(p.name)
-                    },
-                  },
-                    h('div', {
-                      style: {
-                        width: '100%',
-                        height: '42px',
-                        borderRadius: '8px',
-                        background: 'var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.12))',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        marginBottom: '6px',
-                        boxShadow: active ? '0 0 12px var(--dsw-alias-brand-primary, #38bdf8)' : 'none',
-                      },
-                    },
-                      h('span', { style: { fontSize: '22px' } }, p.icon)),
-                    h('strong', { style: { fontSize: '12px', color: active ? 'var(--dsw-alias-brand-primary, #38bdf8)' : textPrimary } }, p.name),
-                    h('span', { style: { fontSize: '10px', color: textSecondary, marginTop: '2px' } }, p.desc))
-                }))),
-            hiddenSelect('preset', PRESETS),
-            range('particleCount', '粒子数量', 0, 80, 1, '', '设为 0 时根据连击段位自动增多'),
-            range('particleSize', '粒子大小', 1, 12, .5, ' px', '粒子碎片的基准尺寸'),
-            range('particleSpread', '扩散范围', .25, 2, .05, '×', '粒子从中心迸发向外的辐射半径比例'),
-            range('effectDurationMs', '特效时长', 200, 2500, 50, ' ms', '单次粒子与特效从爆发到消散的总毫秒数')),
-          card('连击物理微动与动效',
-            toggle('shake', '连击物理抖动', '数字命中时的微动物理打击震颤'),
-            range('shakeIntensity', '抖动强度', 0, 12, .5, ' px', '连击命中时画面的微动振幅'),
-            select('animation', '反馈动画强度', { off: '关闭', normal: '普通', strong: '强烈' }, '控制数字命中时的缩放与倾斜力度'))),
-
-        // Tab 3: appearance 外观风格
-        tabPane('appearance', '外观风格', '自定义计数器尺寸、高阶色彩蜕变与调色板主题',
-          card('调色板主题风格',
-            h('div', { key: 'color-theme-grid', style: { margin: '8px 0 8px' } },
-              h('span', { style: { display: 'block', fontSize: '12px', fontWeight: 500, color: textSecondary, marginBottom: '8px' } }, '选择动态色彩调色板:'),
-              h('div', { className: 'dsh-combo-preset-grid' },
-                Object.entries(COLOR_THEMES).map(([themeId, themeMeta]) => {
-                  const active = (config.colorTheme || 'classic') === themeId
-                  return h('div', {
-                    key: themeId,
-                    className: `dsh-combo-preset-item ${active ? 'active' : ''}`,
-                    onClick: () => save('colorTheme', themeId),
-                  },
-                    h('div', { style: { display: 'flex', gap: '3px', marginBottom: '6px' } },
-                      themeMeta.stops.slice(0, 4).map((s, idx) => h('span', {
-                        key: idx,
-                        style: { width: '8px', height: '8px', borderRadius: '50%', background: s.color },
-                      }))),
-                    h('strong', { style: { fontSize: '12px', color: active ? 'var(--dsw-alias-brand-primary, #38bdf8)' : textPrimary } }, `${themeMeta.icon} ${themeMeta.name}`),
-                    h('span', { style: { fontSize: '10px', color: textSecondary, marginTop: '2px' } }, `${themeMeta.stops.length} 阶动态光晕`))
-                }))),
-            hiddenSelect('colorTheme', { classic: '经典能量', cyberpunk: '赛博霓虹', sunset: '暮光烈阳', matrix: '极客矩阵', frost: '冰川极光' })),
-          card('尺寸比例与发光',
-            range('scale', '计数器大小', .5, 2, .05, '×', '调整屏幕连击悬浮窗的整体缩放比例'),
-            range('glow', '光晕强度', 0, 2, .1, '', '连击数字与特效周围的发光光晕')),
-          card('个性化色彩定制',
-            color('accentColor', '特效自定义颜色', '#9be779', '自定义特效与进度条色彩，留空为连击数自适应'),
-            color('numberColor', '数字自定义颜色', '#f5fff0', '自定义连击数字主色，留空为自动'))),
-
-        // Tab 4: sound 音效设置
-        tabPane('sound', '音效设置', '配置连击时的打击音频与多风格主题音色',
-          card('打击音频与音色主题',
-            toggle('sound', '启用连击打击音效', '利用 Web Audio 合成多风格打击音效，零音频文件依赖'),
-            h('div', { key: 'sound-grid', style: { margin: '10px 0 8px' } },
-              h('span', { style: { display: 'block', fontSize: '12px', fontWeight: 500, color: textSecondary, marginBottom: '8px' } }, '音效主题风格 (点击试听):'),
-              h('div', { className: 'dsh-combo-preset-grid' },
-                SOUND_CARDS.map(s => {
-                  const active = (config.soundTheme || 'blip') === s.id
-                  return h('div', {
-                    key: s.id,
-                    className: `dsh-combo-preset-item ${active ? 'active' : ''}`,
-                    onClick: () => {
-                      save('soundTheme', s.id)
-                      if (previewSound) previewSound(s.id)
-                    },
-                  },
-                    h('span', { style: { fontSize: '20px', marginBottom: '4px' } }, s.icon),
-                    h('strong', { style: { fontSize: '12px', color: active ? 'var(--dsw-alias-brand-primary, #38bdf8)' : textPrimary } }, s.name),
-                    h('span', { style: { fontSize: '10px', color: textSecondary, marginTop: '2px' } }, s.desc))
-                }))),
-            hiddenSelect('soundTheme', SOUND_THEMES),
-            h('div', {
-              key: 'audition-card',
-              style: {
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
-                margin: '8px 0',
-                padding: '10px 14px',
-                background: 'var(--dsh-c-item-bg, rgba(125, 125, 125, 0.04))',
-                borderRadius: '10px',
-                border: '1px solid var(--dsh-c-item-border, rgba(125, 125, 125, 0.1))',
-              },
-            },
-              h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: 1 } },
-                h('span', { style: { fontSize: '13px', fontWeight: 500, color: textPrimary } }, '试听当前音效'),
-                h('span', { style: { fontSize: '11px', color: textSecondary } },
-                  config.sound ? `连击达到 ${config.soundFrom} 次后每次连击播放音效。` : '音效当前关闭；点「试听」可先测试音量与音色。')),
-              h('button', {
-                type: 'button',
-                'data-dsh-combo-setting': 'soundPreview',
-                onClick: () => previewSound && previewSound(),
-                style: {
-                  padding: '6px 14px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  borderRadius: '8px',
-                  border: '1px solid var(--dsw-alias-border-l1, rgba(125,125,125,0.25))',
-                  background: 'var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.15))',
-                  color: textPrimary,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  transition: 'all 160ms ease',
-                },
-              }, '🔔 试听打击音效'))),
-          card('音量与触发门槛',
-            range('soundVolume', '打击音量', 0, 1, .05, '', '音效输出响度'),
-            range('soundFrom', '起播连击数门槛', 0, 100, 1, ' 次', '达到指定连击数后才触发音效，避免单次零散发声'))),
-
-        // Tab 5: display 显示与界面
-        tabPane('display', '显示与界面', '设置悬浮窗在屏幕上的方位角与展示元素',
-          card('屏幕停靠方位',
-            h('div', { key: 'pos-grid', style: { marginBottom: '8px' } },
-              h('span', { style: { display: 'block', fontSize: '12px', fontWeight: 500, color: textSecondary, marginBottom: '8px' } }, '屏幕停靠角落方位:'),
-              h('div', { className: 'dsh-combo-pos-grid' },
-                POS_OPTIONS.map(pos => {
-                  const active = config.position === pos.id
-                  return h('button', {
-                    key: pos.id,
-                    type: 'button',
-                    className: `dsh-combo-pos-btn ${active ? 'active' : ''}`,
-                    onClick: () => save('position', pos.id),
-                  }, pos.name)
-                }))),
-            hiddenSelect('position', { 'top-right': '右上角', 'top-left': '左上角', 'bottom-right': '右下角', 'bottom-left': '左下角' }),
-            range('offsetX', '水平边距', 0, 240, 2, ' px', '离屏幕边缘的水平像素距离'),
-            range('offsetY', '垂直边距', 0, 240, 2, ' px', '离屏幕边缘的垂直像素距离')),
-          card('界面元素显示',
-            toggle('showGain', '显示增量提示 (+N)', '显示如 +1、+3 等单次跃升的浮动数字'),
-            toggle('showToolName', '显示思考 / 输出 / 工具名', '显示「思考」、「输出」或调用的具体工具名字')),
-          card('沉浸扩展增强 (默认关闭)',
-            toggle('showCrit', '暴击角标提示 (CRIT!)', '高吞吐批量跃升时在增量前标记 CRIT!'),
-            toggle('showMilestones', '连击里程碑成就浮现', '达到 10/20/50 等心流阈值时短暂浮现里程碑称号'),
-            toggle('recapCard', '回合结束战报卡片 (Turn Recap)', '每轮 Agent 思考执行完成后显示段位评价与战报'),
-            toggle('screenVignette', '高连击全屏边缘光晕 (Screen Vignette)', '开启后屏幕四周环绕柔和环境呼吸发光'))),
-
-        // Tab 6: advanced 高级选项
-        tabPane('advanced', '高级选项', '配置工具调用黑名单与自动化过滤规则',
-          card('工具过滤名单',
-            list('excludeTools', '不计入连击的工具列表', 'bash, edit, read', '用逗号或空格分隔工具名，这些工具调用时不累加连击'))),
-
-        // Tab 7: about 关于插件
-        tabPane('about', '关于插件', 'DeepSeek Harness 沉浸式连击反馈系统',
-          card('插件信息',
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '14px' } },
-              h('span', { style: { fontSize: '32px' } }, '🔥'),
-              h('div', null,
-                h('strong', { style: { fontSize: '15px', color: textPrimary, display: 'block' } }, 'dsh-combo 动态连击系统'),
-                h('span', { style: { fontSize: '12px', color: textSecondary } }, '当前安装版本: v0.6.0 · 纯本地前端与 Host 投影架构'))),
-            h('p', { style: { fontSize: '13px', lineHeight: 1.6, color: textSecondary, margin: '8px 0' } },
-              '为 DeepSeek Harness 提供类似 PowerMode 的高拟真连击反馈体验。支持大模型实时流式 Token 暴击、工具调用连击、6 种纯 Web Audio 打击音效、4 大主题粒子迸发与跨轮 Pin 保持。'),
-            h('div', { style: { marginTop: '16px', display: 'flex', gap: '10px' } },
-              h('button', {
-                type: 'button',
-                onClick: previewComboHud,
-                style: {
-                  padding: '7px 16px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  borderRadius: '8px',
-                  border: 'none',
-                  background: 'var(--dsw-alias-brand-primary, #38bdf8)',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                  boxShadow: '0 2px 8px rgba(56, 189, 248, 0.3)',
-                },
-              }, '🚀 启动屏幕 HUD 体验')))),
-      ]
+    function SettingsNav({ active, setActive, translate, quick = false }) {
+      return h('nav', { className: 'dsh-combo-nav', 'aria-label': settingsText(translate, 'categories') },
+        SETTINGS_SECTIONS.filter(([id]) => !quick || id !== 'basic').map(([id, label, icon]) => h('button', {
+          key: id, type: 'button', 'data-section': id, 'aria-current': active === id ? 'page' : undefined,
+          className: `dsh-combo-nav-item${active === id ? ' active' : ''}`,
+          onClick: () => setActive(id),
+        }, glyphLabel(icon, settingsText(translate, label)))))
     }
 
-    function ensureConfigStyles() {
-      if (typeof document !== 'undefined' && document.head && !document.getElementById('dsh-combo-config-css')) {
-        const el = document.createElement('style')
-        el.id = 'dsh-combo-config-css'
-        el.textContent = CONFIG_PAGE_CSS
-        document.head.appendChild(el)
-      }
+    function ComboColorControl({ value, label, change, translate }) {
+      const [input, setInput] = useState(value)
+      useEffect(() => setInput(value), [value])
+      const hex = input.trim()
+      const invalid = hex !== '' && !/^#[\da-f]{6}$/i.test(hex)
+      return h('div', { className: 'dsh-combo-inputs' },
+        h('input', { type: 'color', value: value || '#38bdf8', 'aria-label': label,
+          onChange: (event) => { setInput(event.target.value); change(event.target.value) } }),
+        h('input', { type: 'text', value: input, placeholder: '#38BDF8', maxLength: 7,
+          'aria-label': `${label} (${settingsText(translate, 'colorValue')})`, 'aria-invalid': invalid,
+          onChange: (event) => {
+            const next = event.target.value
+            setInput(next)
+            if (next === '' || /^#[\da-f]{6}$/i.test(next)) change(next)
+          },
+        }),
+        h('button', { type: 'button', className: 'dsh-combo-button quiet',
+          'aria-label': `${label}: ${settingsText(translate, 'automatic')}`,
+          onClick: () => { setInput(''); change('') } },
+          settingsText(translate, 'automatic')),
+        invalid && h('small', null, settingsText(translate, 'badColor')))
     }
 
-const POP_TABS = [
-      { id: 'basic', label: '连击', icon: '⚡' },
-      { id: 'effects', label: '特效', icon: '✨' },
-      { id: 'appearance', label: '外观', icon: '🎨' },
-      { id: 'sound', label: '音效', icon: '🔊' },
-      { id: 'display', label: '界面', icon: '👁️' },
-      { id: 'advanced', label: '高级', icon: '🎛️' },
-      { id: 'all', label: '全部', icon: '📋' },
-    ]
+    function auditionConfig(config, score = Math.max(1, config.soundFrom)) {
+      playBlip(score, tierOf(score).id, config.soundVolume, true, config.soundTheme)
+    }
 
-    const compactControls = (config, write) => controlKit(config, write, { compact: true })
-
-    function AppearanceSettings({ config, customize, onReset, onPreview, onPreviewSound, right, top }) {
-      const [activeTab, setActiveTab] = useState('basic')
-      const [demoCombo, setDemoCombo] = useState(24)
-      const [demoTool, setDemoTool] = useState('思考')
-
-      useEffect(() => {
-        ensureConfigStyles()
-      }, [])
-
-      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, #0f172a))'
-      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, #64748b))'
-      const accent = 'var(--dsh-c-accent, var(--dsw-alias-brand-primary, var(--dsh-combo-control-accent, #10b981)))'
-
-      const save = (key, raw) => {
-        const value = key === 'excludeTools' ? splitTools(raw) : raw
-        customize(key, value)
+    function SettingsFields({ active, config, update, translate, quick = false }) {
+      const label = (key) => settingsText(translate, key)
+      const row = (key, control, { title = key, hint, result, as = 'div' } = {}) =>
+        h(as, { key, className: 'dsh-combo-field', 'data-field': key },
+          h('div', null, h('strong', null, label(title)), hint && h('small', null, label(hint))),
+          result && h('span', { className: 'dsh-combo-value', 'aria-hidden': 'true' }, result),
+          control)
+      const group = (title, ...fields) => h('section', { key: title, className: 'dsh-combo-group' }, h('h3', null, label(title)), fields)
+      const detail = (title, ...fields) => quick ? fields : h('details', { key: title, className: 'dsh-combo-detail' },
+        h('summary', null, label(title)), fields)
+      const setting = (key, title = key) => ({ 'data-dsh-combo-setting': key, 'aria-label': label(title) })
+      const toggle = (key, title = key) => row(key, h('input', {
+        ...setting(key, title), type: 'checkbox', role: 'switch', checked: config[key],
+        onChange: (event) => update(key, event.target.checked),
+      }), { title, as: 'label' })
+      const range = (key, { step = 1, unit = '', hint, disabled = false } = {}) => {
+        const [min, max] = CUSTOM_RANGES[key]
+        const value = config[key]
+        let result = `${value}${unit}`
+        if (key === 'particleCount' && value === 0) result = label('automatic')
+        if (key.endsWith('Ms')) result = `${value / 1000} s`
+        if (key === 'expireMs' && value === 0) result = label('turnOnly')
+        if (key === 'soundVolume') result = `${Math.round(value * 100)}%`
+        return row(key, h('div', { className: 'dsh-combo-inputs' },
+          h('input', { ...setting(key), type: 'range', min, max, step, value, disabled,
+            'aria-valuetext': result, onChange: (event) => update(key, Number(event.target.value)) })),
+        { result, hint })
       }
-
-      const c = controlKit(config, save, { compact: true })
-      const previewSound = (overrideTheme) => {
-        const at = Math.max(Math.round(config.soundFrom), 1)
-        playBlip(at, tierOf(at).id, config.soundVolume, true, overrideTheme || config.soundTheme || 'blip')
+      const select = (key, options, prefix) => row(key, h('div', { className: 'dsh-combo-inputs' },
+        h('select', { ...setting(key), value: config[key], onChange: (event) => update(key, event.target.value) },
+          options.map((option) => h('option', { key: option, value: option }, label(prefix + option)))),
+        key === 'soundTheme' && h('button', {
+          type: 'button', className: 'dsh-combo-button', 'data-dsh-combo-setting': 'soundPreview',
+          onClick: () => auditionConfig(config),
+        }, glyphLabel('play', label('audition'), 13))))
+      const choices = (key, options, prefix) => row(key,
+        h('div', { ...setting(key), className: `dsh-combo-choices${key === 'position' ? ' dsh-combo-corners' : ''}`, role: 'group' },
+          options.map((option) => h('button', {
+            key: option, type: 'button', className: 'dsh-combo-option', 'aria-pressed': config[key] === option,
+            onClick: () => update(key, option),
+          }, key === 'colorTheme' ? [
+            h('span', { key: 'swatch', className: 'dsh-combo-swatch', 'aria-hidden': true },
+              COLOR_THEMES[option].stops.map(({ color }) => h('i', { key: color, style: { background: color } }))),
+            h('span', { key: 'name' }, label(prefix + option)),
+          ] : glyphLabel(option, label(prefix + option), 15)))))
+      const color = (key) => row(key, h(ComboColorControl, { value: config[key], label: label(key), translate,
+        change: (value) => update(key, value) }))
+      let fields
+      switch (active) {
+        case 'basic':
+          fields = [
+            group('scoring', choices('comboMode', Object.keys(COMBO_MODES), 'mode.'),
+              toggle('includeSubagents'),
+              range('tokensPerCombo', { disabled: config.comboMode === 'tools' }),
+              row('excludeTools', h('div', { className: 'dsh-combo-inputs' }, h('input', {
+                ...setting('excludeTools'), type: 'text', placeholder: 'read, grep',
+                value: Array.isArray(config.excludeTools) ? config.excludeTools.join(', ') : config.excludeTools,
+                onChange: (event) => update('excludeTools', event.target.value),
+              })), { hint: 'excludeHint' })),
+            group('timing', range('timerMs', { step: 1000, hint: 'timerHint' }),
+              range('expireMs', { step: 1000, hint: 'expireHint' }),
+              h('div', { key: 'idle-presets', className: 'dsh-combo-field dsh-combo-choices',
+                role: 'group', 'aria-label': label('expireMs') },
+              [0, 5000, 10000, 30000, 60000, 300000].map((duration) => h('button', {
+                key: duration, type: 'button', className: 'dsh-combo-option',
+                'data-idle-preset': duration, 'aria-pressed': config.expireMs === duration,
+                onClick: () => update('expireMs', duration),
+              }, duration === 0 ? label('turnOnly') : duration < 60000 ? `${duration / 1000} s` : `${duration / 60000} min`))),
+              range('pinPromptMs', { step: 500, hint: 'pinHint' })),
+          ]
+          break
+        case 'effects':
+          fields = [
+            group('motion', choices('preset', Object.keys(PRESETS), 'ui.presets.'), select('animation', ['off', 'normal', 'strong'], 'animation.'),
+              range('powerThreshold'), range('effectFrequency')),
+            group('particles', toggle('particles', 'particlesOn'), toggle('shake'),
+              detail('fineTune', range('particleCount'), range('particleSize', { unit: ' px' }),
+                range('particleSpread', { step: .05, unit: '×' }), range('effectDurationMs', { step: 20 }),
+                range('shakeIntensity', { step: .5, unit: ' px' }))),
+            group('extras', toggle('screenVignette'), toggle('recapCard'), toggle('showMilestones'), toggle('showCrit')),
+          ]
+          break
+        case 'sound':
+          fields = [group('soundDesign', toggle('sound', 'soundOn'), select('soundTheme', Object.keys(SOUND_THEMES), 'ui.sounds.'),
+            range('soundVolume', { step: .01 }), range('soundFrom'))]
+          break
+        default:
+          fields = [
+            group('placement', choices('position', ['top-left', 'top-right', 'bottom-left', 'bottom-right'], 'corner.'), range('scale', { step: .05, unit: '×' }),
+              detail('offsets', range('offsetX', { unit: ' px' }), range('offsetY', { unit: ' px' }))),
+            group('colors', (quick ? select : choices)('colorTheme', Object.keys(COLOR_THEMES), 'ui.themes.'), color('accentColor'), color('numberColor'),
+              range('glow', { step: .05, unit: '×' }), toggle('showTimer'), range('barHeight', { unit: ' px' }),
+              toggle('showToolName'), toggle('showGain')),
+          ]
       }
-      const previewComboHud = () => {
-        triggerGlobalPreview({ combo: 24, tool: demoTool || '思考' })
-        if (config.sound) previewSound()
-        if (onPreview) onPreview()
+      return h('div', { className: 'dsh-combo-fields', 'data-dsh-combo-pane': active, 'aria-label': label(quick ? 'quick' : 'title') }, fields)
+    }
+
+    function AppearanceSettings({ config, customize, onReset, onPreview, side, translate, openFullSettings, open, setOpen }) {
+      const [active, setActive] = useState('appearance')
+      const detailsRef = useRef(null)
+      const summaryRef = useRef(null)
+      const label = (key) => settingsText(translate, key)
+      const close = () => {
+        if (detailsRef.current) detailsRef.current.open = false
+        setOpen(false)
+        summaryRef.current?.focus()
       }
-
-      const pane = (id, ...children) => h('div', {
-        key: id,
-        className: 'dsh-combo-tab-pane',
-        style: { display: (activeTab === id || activeTab === 'all') ? 'block' : 'none' },
-      }, children)
-
-      return h('details', { 'data-dsh-combo-settings': '', style: { position: 'static', pointerEvents: 'auto' } },
-        h('summary', {
-          'aria-label': '自定义连击外观',
-          title: '自定义连击外观',
-          style: {
-            listStyle: 'none',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '24px',
-            height: '24px',
-            borderRadius: '6px',
-            fontSize: '13px',
-            opacity: .85,
-            color: textSecondary,
-            background: 'var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.08))',
-            border: '1px solid var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.15))',
-            backdropFilter: 'blur(8px)',
-            transition: 'all 160ms cubic-bezier(0.16, 1, 0.3, 1)',
-          },
-        }, '\u2699'),
-        h('div', {
-          'data-dsh-combo-settings-panel': '',
-          style: {
-            position: 'absolute',
-            zIndex: 30,
-            top: top ? 'calc(100% + 8px)' : 'auto',
-            bottom: top ? 'auto' : 'calc(100% + 8px)',
-            right: right ? 0 : 'auto',
-            left: right ? 'auto' : 0,
-            width: 'min(330px, calc(100vw - 28px))',
-            maxHeight: `min(540px, max(140px, calc(100dvh - var(--dsh-frame-top-clearance, 48px) - ${config.offsetY + 120 * config.scale + 32}px)))`,
-            overflowY: 'auto',
-            padding: '12px 14px',
-            borderRadius: '16px',
-            border: '1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.25))',
-            background: 'var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, #1e293b)))',
-            color: textPrimary,
-            boxShadow: '0 16px 40px -4px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.08))',
-            backdropFilter: 'blur(20px)',
-            fontFamily: 'system-ui, -apple-system, sans-serif',
-            fontSize: '11px',
-            fontWeight: 400,
-            lineHeight: 1.4,
-            boxSizing: 'border-box',
-          },
-        },
-          // Header
-          h('div', {
-            style: {
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              paddingBottom: '8px',
-              borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15))',
-              marginBottom: '10px',
-            },
-          },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-              h('span', { style: { fontSize: '15px' } }, '🔥'),
-              h('strong', { style: { fontSize: '12px', fontWeight: 600, color: textPrimary } }, '连击快速调参'),
-              h('span', { style: { fontSize: '9px', color: textSecondary, background: 'var(--dsw-alias-bg-module-platform, rgba(125,125,125,0.1))', padding: '1px 5px', borderRadius: '4px' } }, 'v0.6.0')),
-            h('button', {
-              type: 'button',
-              onClick: previewComboHud,
-              style: {
-                padding: '3px 8px',
-                fontSize: '10px',
-                fontWeight: 600,
-                borderRadius: '6px',
-                border: 'none',
-                background: 'var(--dsw-alias-brand-primary, #38bdf8)',
-                color: '#ffffff',
-                cursor: 'pointer',
-                boxShadow: '0 2px 6px rgba(37, 99, 235, 0.25)',
-              },
-            }, '⚡ 预览')),
-
-          // Quick Preset Bar for 1-click change
-          h('div', {
-            style: {
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '4px',
-              padding: '4px',
-              marginBottom: '8px',
-              background: 'var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08)))',
-              borderRadius: '8px',
-            },
-          },
-            PRESET_CARDS.map(p => {
-              const active = config.preset === p.id
-              return h('button', {
-                key: `quick-preset-${p.id}`,
-                type: 'button',
-                title: `${p.name}: ${p.desc}`,
-                onClick: () => {
-                  save('preset', p.id)
-                  if (setDemoTool) setDemoTool(p.name)
-                },
-                style: {
-                  flex: 1,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '3px 0',
-                  fontSize: '11px',
-                  borderRadius: '6px',
-                  border: active ? '1px solid var(--dsw-alias-brand-primary, #38bdf8)' : '1px solid transparent',
-                  background: active ? 'var(--dsw-alias-bg-layer-2, rgba(56, 189, 248, 0.18))' : 'transparent',
-                  color: active ? 'var(--dsw-alias-brand-primary, #38bdf8)' : textSecondary,
-                  cursor: 'pointer',
-                  transition: 'all 120ms ease',
-                },
-              }, h('span', { style: { fontSize: '13px' } }, p.icon))
-            })),
-
-          // Grid Tab bar
-          h('div', { className: 'dsh-combo-tab-bar' },
-            POP_TABS.map(item => h('button', {
-              key: item.id,
-              type: 'button',
-              className: `dsh-combo-tab-btn ${activeTab === item.id ? 'active' : ''}`,
-              onClick: () => setActiveTab(item.id),
-            },
-              h('span', { style: { fontSize: '13px', lineHeight: 1 } }, item.icon),
-              h('span', null, item.label)))),
-
-          // Panes with grouped visual sections
-          pane('basic',
-            c.group('核心功能',
-              c.toggle('enabled', '启用连击 HUD'),
-              c.select('comboMode', '连击计算模式', COMBO_MODES)),
-            c.group('倒计时与节拍',
-              c.toggle('showTimer', '显示倒计时进度条'),
-              c.range('timerMs', '倒计时条时长', 1000, 60000, 1000, ' ms'),
-              c.range('barHeight', '进度条高度', 2, 16, 1, ' px'),
-              c.range('tokensPerCombo', 'Token 连击比率', 1, 50, 1, ' Token'),
-              c.range('expireMs', '空闲重置时间', 0, 600000, 1000, ' ms')),
-            c.group('触发门槛',
-              c.range('powerThreshold', '特效触发门槛', 0, 100, 1, ' 次'),
-              c.range('effectFrequency', '特效触发频率', 1, 20, 1, ' 次/回'))),
-
-          pane('effects',
-            c.group('特效视觉主题',
-              c.toggle('particles', '启用粒子特效'),
-              c.select('preset', '特效主题预设', PRESETS, h('button', {
-                type: 'button',
-                onClick: previewComboHud,
-                style: { padding: '2px 6px', fontSize: '10px', borderRadius: '4px', border: 'none', background: 'var(--dsw-alias-brand-primary, #38bdf8)', color: '#fff', cursor: 'pointer' } }, '测试'))),
-            c.group('粒子物理表现',
-              c.range('particleCount', '粒子数量', 0, 80, 1, ''),
-              c.range('particleSize', '粒子碎片尺寸', 1, 12, 0.5, ' px'),
-              c.range('particleSpread', '粒子扩散范围', 0.25, 2, 0.05, '×'),
-              c.range('effectDurationMs', '特效爆发时长', 200, 2500, 50, ' ms')),
-            c.group('命中物理与动效',
-              c.toggle('shake', '连击物理抖动'),
-              c.range('shakeIntensity', '命中震颤强度', 0, 12, 0.5, ' px'),
-              c.select('animation', '反馈动画力度', { off: '关闭', normal: '普通', strong: '强烈' }))),
-
-          pane('appearance',
-            c.group('色彩风格',
-              c.select('colorTheme', '调色板风格', { classic: '经典能量 (绿/金/橙/紫)', cyberpunk: '赛博霓虹 (青/粉/紫/金)', sunset: '暮光烈阳 (金/橙/红/玫)', matrix: '极客矩阵 (翠绿/薄荷/白)', frost: '冰川极光 (天蓝/青/冰白)' })),
-            c.group('悬浮尺寸与发光',
-              c.range('scale', '计数悬浮窗缩放', 0.5, 2, 0.05, '×'),
-              c.range('glow', '数字光晕发光', 0, 2, 0.1, '')),
-            c.group('自定义颜色',
-              c.color('accentColor', '特效自定义颜色', '#9be779'),
-              c.color('numberColor', '数字自定义颜色', '#f5fff0'))),
-
-          pane('sound',
-            c.group('打击音效开关',
-              c.toggle('sound', '启用连击打击音效'),
-              c.select('soundTheme', '打击音效音色', SOUND_THEMES, h('button', {
-                type: 'button',
-                'data-dsh-combo-setting': 'soundPreview',
-                onClick: () => previewSound(),
-                style: { padding: '2px 7px', fontSize: '10px', borderRadius: '4px', border: 'none', background: 'var(--dsw-alias-brand-primary, #38bdf8)', color: '#fff', cursor: 'pointer', whiteSpace: 'nowrap' },
-              }, '🔔 试听'))),
-            c.group('音量与门槛',
-              c.range('soundVolume', '打击音量大小', 0, 1, 0.05, ''),
-              c.range('soundFrom', '起播连击门槛', 0, 100, 1, ' 次'))),
-
-          pane('display',
-            c.group('停靠角落方位',
-              c.select('position', '屏幕停靠角落', { 'top-right': '↗ 右上角', 'top-left': '↖ 左上角', 'bottom-right': '↘ 右下角', 'bottom-left': '↙ 左下角' }),
-              c.range('offsetX', '水平边缘间距', 0, 240, 2, ' px'),
-              c.range('offsetY', '垂直边缘间距', 0, 240, 2, ' px')),
-            c.group('界面要素展示',
-              c.toggle('showGain', '显示连击增量 (+N)'),
-              c.toggle('showToolName', '显示思考/输出/工具名')),
-            c.group('沉浸扩展增强 (可选)',
-              c.toggle('showCrit', '暴击角标提示 (CRIT!)'),
-              c.toggle('showMilestones', '连击里程碑成就浮现'),
-              c.toggle('recapCard', '回合结束战报卡片'),
-              c.toggle('screenVignette', '高连击全屏边缘光晕'))),
-
-          pane('advanced',
-            c.group('过滤与固定规则',
-              c.list('excludeTools', '不计入连击的工具名单', 'bash, edit, read'),
-              c.range('pinPromptMs', '固定连击提示倒计时', 0, 60000, 500, ' ms'))),
-
-          // Footer
-          h('div', {
-            style: {
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '6px',
-              marginTop: '12px',
-              paddingTop: '10px',
-              borderTop: '1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.15))',
-              flexWrap: 'wrap',
-            },
-          },
-            h('button', {
-              type: 'button',
-              onClick: () => {
-                onReset()
-                setDemoCombo(24)
-              },
-              style: {
-                padding: '4px 8px',
-                fontSize: '10px',
-                fontWeight: 500,
-                borderRadius: '6px',
-                border: '1px dashed var(--dsw-alias-border-l2, rgba(125, 125, 125, 0.3))',
-                background: 'transparent',
-                color: textPrimary,
-                cursor: 'pointer',
-              },
-            }, '恢复默认设置'),
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '4px' } },
-              h('button', {
-                type: 'button',
-                onClick: () => {
-                  setDemoCombo(c => c + 1)
-                  if (config.sound) previewSound()
-                },
-                style: {
-                  padding: '4px 8px',
-                  fontSize: '10px',
-                  fontWeight: 500,
-                  borderRadius: '6px',
-                  border: '1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.2))',
-                  background: 'var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, rgba(125, 125, 125, 0.08)))',
-                  color: textPrimary,
-                  cursor: 'pointer',
-                },
-              }, `⚡ 试玩 (${demoCombo}×)`),
-              h('button', {
-                type: 'button',
-                'data-dsh-combo-setting': 'previewHud',
-                onClick: previewComboHud,
-                style: {
-                  padding: '4px 10px',
-                  fontSize: '10px',
-                  fontWeight: 600,
-                  borderRadius: '6px',
-                  border: 'none',
-                  background: 'var(--dsw-alias-brand-primary, #38bdf8)',
-                  color: '#ffffff',
-                  cursor: 'pointer',
-                  boxShadow: '0 2px 6px rgba(37, 99, 235, 0.3)',
-                },
-              }, '🚀 预览 HUD'))),
-        ),
-      )
+      return h('details', { 'data-dsh-combo-settings': '', ref: detailsRef, open, style: { pointerEvents: 'auto' },
+        onToggle: (event) => setOpen(event.currentTarget.open),
+        onKeyDown: (event) => { if (open && event.key === 'Escape') { event.stopPropagation(); close() } },
+      },
+      h('summary', { ref: summaryRef, className: 'dsh-combo-gear', title: label('quick'), 'aria-label': label('quick') },
+        h(ComboGlyph, { name: 'advanced', size: 16 })),
+      open && h('div', {
+        className: 'dsh-combo-surface dsh-combo-quick', 'data-dsh-combo-settings-panel': '',
+        style: { [side.right ? 'right' : 'left']: '12px',
+          [side.top ? 'top' : 'bottom']: side.top ? 'calc(var(--dsh-frame-top-clearance, 48px) + 16px)' : '16px' },
+      },
+      h('div', { className: 'dsh-combo-header' },
+        h('div', null, h('h2', null, label('quick')), h('p', null, label('local'))),
+        h('button', { type: 'button', className: 'dsh-combo-button quiet', onClick: close }, label('ui.buttons.close'))),
+      h(SettingsNav, { active, setActive, translate, quick: true }),
+      h(SettingsFields, { key: active, active, config, update: customize, translate, quick: true }),
+      h('div', { className: 'dsh-combo-footer' },
+        h('button', { type: 'button', className: 'dsh-combo-button quiet', onClick: onReset }, label('localReset')),
+        h('button', { type: 'button', className: 'dsh-combo-button', 'data-dsh-combo-setting': 'previewHud', onClick: onPreview },
+          glyphLabel('play', label('preview'), 13)),
+        openFullSettings && h('button', { type: 'button', className: 'dsh-combo-button', onClick: () => { close(); openFullSettings() } }, label('openFull')))))
     }
 
     /** Multi-theme particle burst supporting fundamentally distinct visual presets. */
@@ -3589,10 +2613,13 @@ const POP_TABS = [
         : (preset === 'supernova') ? 'ripple'
         : preset
 
+      const isRainbow = tier.id === 'rainbow' || tier.rainbow === true
+      const RAINBOW_PALETTE = ['#ff0055', '#ff5500', '#ffbb00', '#00e676', '#00e5ff', '#2979ff', '#d500f9']
+
       const count = config.particleCount > 0
         ? Math.round(config.particleCount)
-        : tier.id === 'blaze' ? 20 : tier.id === 'hot' ? 17 : tier.id === 'warm' ? 13 : 10
-      const reach = config.particleSpread * (tier.id === 'blaze' ? 112 : tier.id === 'hot' ? 92 : tier.id === 'warm' ? 76 : 60)
+        : isRainbow ? 24 : tier.id === 'blaze' ? 20 : tier.id === 'hot' ? 17 : tier.id === 'warm' ? 13 : 10
+      const reach = config.particleSpread * (isRainbow ? 124 : tier.id === 'blaze' ? 112 : tier.id === 'hot' ? 92 : tier.id === 'warm' ? 76 : 60)
       const sparks = []
 
       for (let index = 0; index < count; index += 1) {
@@ -3604,8 +2631,12 @@ const POP_TABS = [
         let w = config.particleSize * (0.75 + (index % 3) * 0.25)
         let h_px = w
         let radius = '0px'
-        let bg = index % 3 === 0 ? '#f5fff0' : index % 3 === 1 ? tier.accent : tier.spark
-        let shadow = `0 0 7px ${tier.halo}`
+        let bg = isRainbow
+          ? (index % 4 === 0 ? '#ffffff' : RAINBOW_PALETTE[index % RAINBOW_PALETTE.length])
+          : (index % 3 === 0 ? '#f5fff0' : index % 3 === 1 ? tier.accent : tier.spark)
+        let shadow = isRainbow
+          ? `0 0 10px ${RAINBOW_PALETTE[index % RAINBOW_PALETTE.length]}`
+          : `0 0 7px ${tier.halo}`
         let anim = 'spark'
 
         if (effect === 'fireworks') {
@@ -3620,8 +2651,12 @@ const POP_TABS = [
           w = Math.max(2, config.particleSize * 0.5)
           h_px = config.particleSize * 3.5
           radius = '1px'
-          bg = index % 3 === 0 ? '#ffffff' : tier.accent
-          shadow = `0 0 10px #ffffff, 0 0 16px ${tier.accent}`
+          bg = isRainbow
+            ? (index % 3 === 0 ? '#ffffff' : RAINBOW_PALETTE[index % RAINBOW_PALETTE.length])
+            : (index % 3 === 0 ? '#ffffff' : tier.accent)
+          shadow = isRainbow
+            ? `0 0 10px #ffffff, 0 0 18px ${RAINBOW_PALETTE[index % RAINBOW_PALETTE.length]}`
+            : `0 0 10px #ffffff, 0 0 16px ${tier.accent}`
           anim = 'rift'
         } else if (effect === 'aura') {
           x = (seed - 50) * 0.75
@@ -3629,8 +2664,12 @@ const POP_TABS = [
           w = config.particleSize * (0.8 + (index % 3) * 0.3)
           h_px = w * 2.8
           radius = '50% 50% 20% 20%'
-          bg = index % 3 === 0 ? '#ffffff' : tier.accent
-          shadow = `0 0 12px ${tier.halo}`
+          bg = isRainbow
+            ? (index % 3 === 0 ? '#ffffff' : RAINBOW_PALETTE[index % RAINBOW_PALETTE.length])
+            : (index % 3 === 0 ? '#ffffff' : tier.accent)
+          shadow = isRainbow
+            ? `0 0 12px ${RAINBOW_PALETTE[index % RAINBOW_PALETTE.length]}`
+            : `0 0 12px ${tier.halo}`
           anim = 'flames'
         } else if (effect === 'glitch') {
           x = ((seed % 10) - 5) * 14 * (right ? 1 : -1)
@@ -3638,8 +2677,12 @@ const POP_TABS = [
           w = config.particleSize * 2.5
           h_px = Math.max(2, config.particleSize * 0.6)
           radius = '0px'
-          bg = index % 3 === 0 ? '#00f0ff' : index % 3 === 1 ? '#ff007f' : tier.accent
-          shadow = `0 0 8px ${tier.accent}`
+          bg = isRainbow
+            ? RAINBOW_PALETTE[index % RAINBOW_PALETTE.length]
+            : (index % 3 === 0 ? '#00f0ff' : index % 3 === 1 ? '#ff007f' : tier.accent)
+          shadow = isRainbow
+            ? `0 0 10px ${RAINBOW_PALETTE[index % RAINBOW_PALETTE.length]}`
+            : `0 0 8px ${tier.accent}`
           anim = 'rift'
         } else {
           const angle = (-155 + seed * 1.15) * Math.PI / 180
@@ -3687,8 +2730,10 @@ const POP_TABS = [
             style: {
               position: 'absolute', left: '50%', top: '50%', width: '240px', height: '4px',
               marginLeft: '-120px', marginTop: '-2px', borderRadius: '999px',
-              background: `linear-gradient(90deg, transparent 0%, #ffffff 40%, ${tier.accent} 65%, transparent 100%)`,
-              boxShadow: `0 0 14px #ffffff, 0 0 28px ${tier.accent}`,
+              background: isRainbow
+                ? 'linear-gradient(90deg, transparent 0%, #ffffff 30%, #ff007f 50%, #00e5ff 70%, transparent 100%)'
+                : `linear-gradient(90deg, transparent 0%, #ffffff 40%, ${tier.accent} 65%, transparent 100%)`,
+              boxShadow: isRainbow ? '0 0 16px #ff007f, 0 0 32px #00e5ff' : `0 0 14px #ffffff, 0 0 28px ${tier.accent}`,
               transformOrigin: 'center center',
               animation: `dshcombo-slash-beam ${config.effectDurationMs}ms cubic-bezier(0.16, 1, 0.3, 1) both`,
             },
@@ -3697,8 +2742,10 @@ const POP_TABS = [
             style: {
               position: 'absolute', left: '50%', top: '50%', width: '56px', height: '56px',
               marginLeft: '-28px', marginTop: '-28px', borderRadius: '50%',
-              background: `radial-gradient(circle, #ffffff 15%, ${tier.accent} 55%, transparent 75%)`,
-              boxShadow: `0 0 24px ${tier.accent}`,
+              background: isRainbow
+                ? 'radial-gradient(circle, #ffffff 15%, #ff007f 40%, #00e5ff 70%, transparent 85%)'
+                : `radial-gradient(circle, #ffffff 15%, ${tier.accent} 55%, transparent 75%)`,
+              boxShadow: isRainbow ? '0 0 26px #00e5ff' : `0 0 24px ${tier.accent}`,
               animation: `dshcombo-cross-flash ${config.effectDurationMs}ms ease-out both`,
             },
           }),
@@ -3709,7 +2756,9 @@ const POP_TABS = [
           style: {
             position: 'absolute', left: '50%', top: '50%', width: '160px', height: '110px',
             marginLeft: '-80px', marginTop: '-55px', borderRadius: '50% 50% 30% 30%',
-            background: `radial-gradient(ellipse at 50% 75%, ${tier.accent} 0%, ${tier.halo} 60%, transparent 85%)`,
+            background: isRainbow
+              ? 'radial-gradient(ellipse at 50% 75%, #ff007f 0%, #00e5ff 40%, #ffbb00 70%, transparent 85%)'
+              : `radial-gradient(ellipse at 50% 75%, ${tier.accent} 0%, ${tier.halo} 60%, transparent 85%)`,
             filter: 'blur(10px)',
             animation: `dshcombo-aura-pulse ${config.effectDurationMs}ms ease-out both`,
           },
@@ -3736,451 +2785,208 @@ const POP_TABS = [
         sparks)
     }
 
-    /**
-     * Interactive HUD mini simulator embedded in the configuration page.
-     * Reacts in real time to color, scale, glow, barHeight, preset, and sound changes.
-     */
-    function ComboMiniSimulator({
-      config,
-      demoCombo,
-      demoTool,
-      setDemoCombo,
-      setDemoTool,
-      previewSound,
-      previewComboHud,
-    }) {
-      const [burstId, setBurstId] = useState(0)
-      const tier = tierOf(demoCombo, config.colorTheme)
-      if (config.accentColor) {
-        tier.accent = config.accentColor
-        tier.spark = config.accentColor
-        const rgb = [1, 3, 5].map(at => parseInt(config.accentColor.slice(at, at + 2), 16)).join(',')
-        tier.halo = `rgba(${rgb},.45)`
+    const PREVIEW_SCORE = 24
+
+    function ComboMiniSimulator({ config, translate }) {
+      const [score, setScore] = useState(PREVIEW_SCORE)
+      const [start, setStart] = useState(PREVIEW_SCORE)
+      const [expanded, setExpanded] = useState(false)
+      const [screen, setScreen] = useState(null)
+      const screenRef = useRef(null)
+      useEffect(() => {
+        if (!screen) return undefined
+        screenRef.current?.showPopover?.()
+        const timeout = setTimeout(() => setScreen(null), 3500)
+        return () => clearTimeout(timeout)
+      }, [screen])
+      const [sample, setSample] = useState('ui.output')
+      const [hit, setHit] = useState(0)
+      const label = (key) => settingsText(translate, key)
+      const side = PLACEMENT[config.position]
+      const reduced = useReducedMotion()
+      const motion = config.animation !== 'off' && !reduced
+      const tier = paintedTier(score, config)
+      const countdown = config.expireMs || config.timerMs
+      const showBurst = hit > 0 && score >= config.powerThreshold && score % config.effectFrequency === 0
+      const play = () => {
+        const next = score + 1
+        setScore(next)
+        setHit((current) => current + 1)
+        if (config.sound && next >= config.soundFrom) auditionConfig(config, next)
       }
-      if (config.glow === 0) tier.halo = 'transparent'
+      const sampleTitle = sample.includes('.') ? label(sample) : sample
 
-      const handleIncrement = () => {
-        setDemoCombo(c => c + 1)
-        setBurstId(id => id + 1)
-        if (config.sound) {
-          previewSound()
-        }
-      }
-
-      const numColor = config.numberColor || tier.accent
-      const preset = config.preset || 'particles'
-
-      return h('div', {
-        className: 'dsh-combo-simulator',
-        style: {
-          '--sim-halo': tier.halo,
-        },
-      },
-        // Top bar
-        h('div', {
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingBottom: '8px',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+      return h('aside', { className: 'dsh-combo-simulator' },
+        h('h3', { className: 'dsh-combo-preview-heading' }, glyphLabel('display', label('preview'), 17)),
+        h('button', { type: 'button', className: 'dsh-combo-preview-toggle', 'aria-expanded': expanded,
+          onClick: () => setExpanded(!expanded) }, glyphLabel('display', label('preview'), 17),
+          h('span', { className: 'dsh-combo-chevron', 'aria-hidden': true })),
+        h('div', { className: 'dsh-combo-preview-body', 'data-expanded': expanded },
+          h('div', { className: 'dsh-combo-preview-stage',
+            role: 'img', 'aria-label': `${formatComboNumber(score)}×${config.showToolName ? ' · ' + sampleTitle : ''}`,
+            style: { justifyContent: side.right ? 'flex-end' : 'flex-start', alignItems: side.top ? 'flex-start' : 'flex-end',
+              paddingInline: `${14 + config.offsetX / 12}px`, paddingBlock: `${14 + config.offsetY / 18}px`,
+              '--stage-accent': tier.accent },
           },
-        },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-            h('span', { style: { fontSize: '14px' } }, '✨'),
-            h('span', { style: { fontSize: '11px', fontWeight: 600, color: '#f8fafc', letterSpacing: '-0.01em' } }, '连击效果实时模拟器 (Live Simulator)'),
-            h('span', {
-              style: {
-                fontSize: '9px',
-                padding: '1px 6px',
-                borderRadius: '4px',
-                background: 'rgba(255,255,255,0.08)',
-                color: '#94a3b8',
-                fontVariantNumeric: 'tabular-nums',
-              },
-            }, `${tier.id.toUpperCase()} 段位`)),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '4px' } },
-            h('span', { style: { fontSize: '10px', color: '#94a3b8' } }, '测试状态:'),
-            ['思考', 'bash', 'edit', '输出'].map(tool => h('button', {
-              key: tool,
-              type: 'button',
-              onClick: () => setDemoTool(tool),
-              style: {
-                padding: '2px 6px',
-                fontSize: '10px',
-                borderRadius: '4px',
-                border: demoTool === tool ? '1px solid rgba(255,255,255,0.35)' : '1px solid transparent',
-                background: demoTool === tool ? 'rgba(255,255,255,0.14)' : 'transparent',
-                color: demoTool === tool ? '#ffffff' : '#64748b',
-                cursor: 'pointer',
-                transition: 'all 140ms ease',
-              },
-            }, tool)))),
-
-        // Main Center Stage
-        h('div', {
-          style: {
-            position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: '74px',
-            padding: '6px 0',
-          },
-        },
-          config.particles && burstId > 0 && h(ParticleBurst, {
-            key: `sim-burst-${burstId}`,
-            tier,
-            preset,
-            config,
-            id: burstId,
-            top: true,
-            right: true,
-          }),
-          h('div', {
-            key: `sim-badge-${burstId}`,
-            style: {
-              display: 'inline-flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              transform: `scale(${Math.min(1.25, Math.max(0.65, config.scale * 0.85))})`,
-              transition: 'transform 180ms ease',
-            },
-          },
-            config.showTimer && h('div', {
-              style: {
-                width: '100%',
-                height: `${config.barHeight}px`,
-                background: numColor,
-                borderRadius: '999px',
-                boxShadow: `0 0 ${12 * config.glow}px ${tier.halo}`,
-                marginBottom: '4px',
-                transition: 'height 160ms ease',
-              },
-            }),
-            h('div', {
-              style: {
-                display: 'flex',
-                alignItems: 'baseline',
-                gap: '2px',
-                color: numColor,
-                fontFamily: '"Arial Black", "Helvetica Neue", Arial, sans-serif',
-                fontStyle: 'italic',
-                fontWeight: 900,
-                lineHeight: 1,
-                letterSpacing: '-0.06em',
-                textShadow: `0 2px 4px rgba(0,0,0,0.5), 0 0 ${16 * config.glow}px ${tier.halo}`,
-                animation: burstId > 0 ? 'dshcombo-pop-0 280ms cubic-bezier(0.16, 1, 0.3, 1)' : 'none',
-              },
-            },
-              h('span', { style: { fontSize: '48px', fontVariantNumeric: 'tabular-nums' } }, String(demoCombo)),
-              h('span', { style: { fontSize: '32px' } }, '×')),
-            config.showToolName && h('span', {
-              style: {
-                fontSize: '11px',
-                fontFamily: 'ui-monospace, monospace',
-                color: 'rgba(255, 255, 255, 0.75)',
-                marginTop: '2px',
-              },
-            }, demoTool))),
-
-        // Bottom toolbar
-        h('div', {
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingTop: '6px',
-            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
-            flexWrap: 'wrap',
-            gap: '6px',
-          },
-        },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-            h('button', {
-              type: 'button',
-              onClick: handleIncrement,
-              style: {
-                padding: '5px 12px',
-                fontSize: '11px',
-                fontWeight: 600,
-                borderRadius: '6px',
-                border: 'none',
-                background: 'var(--dsw-alias-brand-primary, #10b981)',
-                color: '#ffffff',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                boxShadow: '0 2px 6px rgba(16, 185, 129, 0.3)',
-                transition: 'all 140ms ease',
-              },
-            }, '⚡ 模拟敲击 (+1)'),
-            h('button', {
-              type: 'button',
-              onClick: () => setDemoCombo(1),
-              style: {
-                padding: '5px 8px',
-                fontSize: '11px',
-                borderRadius: '6px',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
-                background: 'rgba(255, 255, 255, 0.05)',
-                color: '#cbd5e1',
-                cursor: 'pointer',
-              },
-            }, '重置为 1×')),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-            h('button', {
-              type: 'button',
-              onClick: previewComboHud,
-              style: {
-                padding: '5px 10px',
-                fontSize: '11px',
-                borderRadius: '6px',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                background: 'rgba(255, 255, 255, 0.08)',
-                color: '#f8fafc',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-              },
-            }, '🚀 呼出屏幕 HUD 预览'))),
-      )
+            h('div', { className: 'dsh-combo-preview-meter', style: { zoom: config.scale * .65 } },
+              h(HudMeter, { paint: config, tier, shown: score, side, pop: hit, paintMotion: motion, timerDuration: countdown,
+                timerStart: hit, running: hit > 0 && !reduced, burstId: showBurst ? hit : null }),
+              config.showToolName && h('small', null, sampleTitle))),
+          h('div', { className: 'dsh-combo-preview-caption' },
+            h('span', null, glyphLabel(config.preset, label('ui.presets.' + config.preset), 13)),
+            h('span', null, label('corner.' + config.position))),
+          h('div', { className: 'dsh-combo-preview-controls' },
+            h('label', null, label('sampleStart'),
+              h('select', { value: start, onChange: (event) => {
+                const next = Number(event.target.value)
+                setStart(next)
+                setScore(next)
+                setHit(0)
+              } }, [1, 10, PREVIEW_SCORE, 50, 100, 200, 300, 500, 1_000_000].map((count) =>
+                h('option', { key: count, value: count }, `${formatComboNumber(count)}×`)))),
+            h('label', null, label('sampleSource'),
+              h('select', { value: sample, onChange: (event) => setSample(event.target.value) },
+                ['ui.output', 'ui.thinking', 'bash', 'edit'].map((source) => h('option', { key: source, value: source },
+                  source.includes('.') ? label(source) : source))))),
+          h('div', { className: 'dsh-combo-preview-actions' },
+            h('button', { type: 'button', className: 'dsh-combo-button', onClick: play }, glyphLabel('play', label('sample'), 14)),
+            h('button', { type: 'button', className: 'dsh-combo-button quiet', 'data-dsh-combo-setting': 'previewHud',
+              onClick: () => {
+                if (previewTriggerListeners.size) triggerGlobalPreview({ combo: score, tool: sampleTitle, config })
+                else setScreen({ score, sampleTitle, config, at: Date.now() })
+              } }, glyphLabel('display', label('previewHud'), 14)))),
+        screen && h(SettingsScreenPreview, { key: screen.at, screen, screenRef, reduced, translate }))
     }
 
-    function ComboSettingsPage(props) {
-      const form = props.form
-      const snapshot = useSyncExternalStore(
-        (listener) => form.subscribe(listener),
-        () => form.getSnapshot(),
-      )
+    // Some plugin-manager routes have no shell overlay. The top layer keeps the
+    // sample at the viewport corner even inside the scrollable settings panel.
+    function SettingsScreenPreview({ screen, screenRef, reduced, translate }) {
+      const { config, score, sampleTitle, at } = screen
+      const tier = paintedTier(score, config)
+      const side = PLACEMENT[config.position]
+      const motion = config.animation !== 'off' && !reduced
+      return h('div', { ref: screenRef, popover: 'manual', role: 'status', className: 'dsh-combo-screen-sample',
+        'aria-label': `${score} ${settingsText(translate, 'comboCount')}`, style: hudPosition(config, score, side) },
+        config.screenVignette && h(ScreenVignette, { tier, streak: score, motion }),
+        h('div', { style: { zoom: config.scale } },
+          h(HudMeter, { paint: config, tier, shown: score, side, pop: at, paintMotion: motion, timerStart: at,
+            timerDuration: config.expireMs || config.timerMs, burstId: score >= config.powerThreshold ? at : null })),
+        config.showToolName && h('small', null, sampleTitle))
+    }
+
+    function ComboSettingsPage({ form, t: translate, view }) {
+      const formSource = useMemo(() => ({
+        subscribe: (listener) => form.subscribe(listener),
+        getSnapshot: () => form.getSnapshot(),
+      }), [form])
+      const snapshot = useSyncExternalStore(formSource.subscribe, formSource.getSnapshot, formSource.getSnapshot)
+      const [active, setActive] = useState('basic')
+      const [draft, setDraft] = useState(null)
       const [busy, setBusy] = useState(false)
       const [notice, setNotice] = useState(null)
-      const [activeTab, setActiveTab] = useState('basic')
-      const [demoCombo, setDemoCombo] = useState(24)
-      const [demoTool, setDemoTool] = useState('思考')
+      const writePending = useRef(false)
+      const label = (key) => settingsText(translate, key)
 
-      const textPrimary = 'var(--dsh-c-text-primary, var(--dsw-alias-label-primary, #0f172a))'
-      const textSecondary = 'var(--dsh-c-text-secondary, var(--dsw-alias-label-secondary, #64748b))'
-
-      if (props?.view === 'summary') {
-        return h('div', {
-          style: {
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '4px 10px',
-            borderRadius: '8px',
-            background: 'var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-1, rgba(125,125,125,0.06)))',
-            fontSize: '12px',
-            color: textSecondary,
-          },
-        },
-          h('span', { style: { fontSize: '14px' } }, '🔥'),
-          h('strong', { style: { color: textPrimary, fontWeight: 600 } }, 'dsh-combo'),
-          h('span', null, '· 连击 HUD 与打击音效系统已就绪'))
+      if (view === 'summary') return h('p', { className: 'dsh-combo-hint' }, label('summary'))
+      if (snapshot.status !== 'ready') {
+        return h('p', { role: 'status' }, label(snapshot.status === 'unavailable' ? 'unavailable' : 'loading'))
       }
 
-      const save = (key, raw) => {
-        const value = key === 'excludeTools' ? splitTools(raw) : raw
-        const revision = snapshot.revision
+      const writable = snapshot.writable !== false
+      const accepted = pageConfig(snapshot.value)
+      const inherited = pageConfig(snapshot.base)
+      const baseline = draft?.reset ? inherited : accepted
+      const config = { ...baseline, ...draft?.fields }
+      const update = (key, value) => {
+        setNotice(null)
+        setDraft((prior) => {
+          const fields = { ...prior?.fields }
+          if (Object.is(value, baseline[key]) || (key === 'excludeTools' && value === baseline[key].join(', '))) delete fields[key]
+          else fields[key] = value
+          if (!prior?.reset && Object.keys(fields).length === 0) return null
+          return { revision: prior?.revision ?? snapshot.revision, fields, reset: prior?.reset ?? false }
+        })
+      }
+
+      const save = async () => {
+        if (writePending.current || !writable || draft === null) return
+        writePending.current = true
         setBusy(true)
         setNotice(null)
-        Promise.resolve(form.mutate([{ op: 'set', path: [key], value }], revision))
-          .then((accepted) => {
-            if (!accepted) {
-              const moved = form.getSnapshot().revision !== revision
-              setNotice({
-                kind: 'error',
-                text: moved ? '配置已在别处修改，已重新载入当前值，请再试一次。' : '本部署没有接受这个取值。',
-              })
-              return
-            }
-            clearAppearanceKeys([key])
-            refreshConfig()
-            setNotice({ kind: 'ok', text: '已保存到 profile 配置，立即生效。' })
-          })
-          .catch((error) => setNotice({ kind: 'error', text: String(error?.message ?? error) }))
-          .finally(() => setBusy(false))
-      }
-
-      if (snapshot.status !== 'ready') {
-        return h('p', { role: 'status', style: { margin: 0, opacity: .75 } },
-          snapshot.status === 'unavailable' ? 'dsh-combo 当前未加载，暂时无法配置。' : '正在读取配置…')
-      }
-      if (snapshot.writable === false) {
-        return h('p', { role: 'status', style: { margin: 0, opacity: .75 } }, '当前部署不允许写入配置。')
-      }
-
-      const config = pageConfig(snapshot.value)
-      const control = controlKit(config, save)
-      const previewSound = (overrideTheme) => {
-        const at = Math.max(Math.round(config.soundFrom), 1)
-        playBlip(at, tierOf(at).id, config.soundVolume, true, overrideTheme || config.soundTheme || 'blip')
-      }
-      const previewComboHud = () => {
-        triggerGlobalPreview({ combo: 24, tool: demoTool || '思考' })
-        if (config.sound) {
-          previewSound()
+        const keys = draft.reset ? Object.keys(CONFIG_DEFAULTS) : Object.keys(draft.fields)
+        const operations = []
+        for (const key of keys) {
+          if (Object.hasOwn(draft.fields, key)) {
+            const value = key === 'excludeTools' ? cleanToolNames(draft.fields[key]) : draft.fields[key]
+            operations.push({ op: 'set', path: [key], value })
+          } else if (snapshot.user && Object.hasOwn(snapshot.user, key)) {
+            operations.push({ op: 'unset', path: [key] })
+          }
+        }
+        try {
+          if (operations.length > 0 && !(await form.mutate(operations, draft.revision))) {
+            const revision = form.getSnapshot().revision
+            setNotice(revision === draft.revision ? 'refused' : 'conflict')
+            setDraft({ ...draft, revision })
+            return
+          }
+          clearAppearanceKeys(keys)
+          setDraft(null)
+          setNotice('saved')
+        } catch {
+          setNotice('refused')
+        } finally {
+          writePending.current = false
+          setBusy(false)
         }
       }
 
-      const resetAll = () => {
-        const ops = Object.entries(CONFIG_DEFAULTS).map(([k, v]) => ({ op: 'set', path: [k], value: v }))
-        setBusy(true)
-        Promise.resolve(form.mutate(ops, snapshot.revision))
-          .then(() => {
-            localStorage.removeItem(CUSTOM_STORAGE_KEY)
-            refreshConfig()
-            setNotice({ kind: 'ok', text: '已恢复默认配置。' })
-          })
-          .catch(e => setNotice({ kind: 'error', text: String(e?.message ?? e) }))
-          .finally(() => setBusy(false))
-      }
+      const feedbackKey = busy ? 'saving' : notice ?? (!writable ? 'readOnly' : draft?.reset ? 'restoring' : draft ? 'pendingCount' : 'profile')
+      const feedback = label(feedbackKey).replace('{count}', String(Object.keys(draft?.fields ?? {}).length))
+      const outcome = notice === 'saved' ? 'ok' : notice ? 'error' : undefined
+      return h('div', { className: 'dsh-combo-window dsh-combo-surface', 'data-dsh-combo-config': '', 'aria-busy': busy },
+        h(ComboStyles),
+        h('div', { className: 'dsh-combo-frame' },
+          h('header', { className: 'dsh-combo-header' },
+            h('div', { className: 'dsh-combo-heading' },
+              h('span', { className: 'dsh-combo-mark' }, h(ComboGlyph, { name: 'hybrid', size: 23 })),
+              h('div', null, h('h2', null, label('title')), h('p', null, label('profileScope')))),
+            h('label', { className: 'dsh-combo-master' }, label('enabled'),
+              h('input', { type: 'checkbox', role: 'switch', checked: config.enabled, disabled: busy || !writable,
+                'data-dsh-combo-setting': 'enabled', onChange: (event) => update('enabled', event.target.checked) }))),
+          h('div', { className: 'dsh-combo-layout' },
+            h(SettingsNav, { active, setActive, translate }),
+            h('div', { className: 'dsh-combo-workbench' },
+              h(ComboMiniSimulator, { config, translate }),
+              h('fieldset', { className: 'dsh-combo-fieldset', disabled: busy || !writable },
+                h(SettingsFields, { key: active, active, config, update, translate })))),
+          h('footer', { className: 'dsh-combo-footer' },
+            h('span', { className: 'dsh-combo-hint', role: 'status', 'data-dsh-combo-notice': outcome,
+              'data-pending': draft !== null }, feedback),
+            h('div', { className: 'dsh-combo-actions' },
+              h('button', { type: 'button', className: 'dsh-combo-button quiet', disabled: busy || !writable,
+                'data-dsh-combo-setting': 'resetAll',
+                onClick: () => { setNotice(null); setDraft({ revision: snapshot.revision, fields: {}, reset: true }) },
+              }, label('restore')),
+              draft !== null && h('button', { type: 'button', className: 'dsh-combo-button', disabled: busy,
+                'data-dsh-combo-setting': 'discard',
+                onClick: () => { setNotice(null); setDraft(null) },
+              }, label('discard')),
+              h('button', { type: 'button', className: 'dsh-combo-button primary', disabled: busy || draft === null || !writable,
+                'data-dsh-combo-setting': 'save', onClick: save,
+              }, label('save'))))))
+    }
 
-      return h('div', {
-        className: 'dsh-combo-window',
-        'data-dsh-combo-config': '',
-        'aria-busy': busy ? 'true' : 'false',
-        style: { opacity: busy ? 0.75 : 1, transition: 'opacity 160ms ease' },
-      },
-        h('style', { key: 'config-styles' }, CONFIG_PAGE_CSS),
-        // 1. Title bar
-        h('div', { className: 'dsh-combo-titlebar' },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-            h('span', { style: { fontSize: '16px' } }, '🔥'),
-            h('strong', { style: { fontSize: '13px', fontWeight: 600, color: textPrimary } }, 'dsh-combo 设置'),
-            h('span', { style: { fontSize: '10px', color: textSecondary, background: 'var(--dsw-alias-bg-module-platform, rgba(125,125,125,0.1))', padding: '1px 6px', borderRadius: '4px' } }, 'v0.6.0')),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-              h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: 'var(--dsw-alias-state-success-primary, #10b981)' } }),
-              h('span', { style: { fontSize: '11px', color: textSecondary } }, '即时生效')),
-            h('button', {
-              type: 'button',
-              onClick: previewComboHud,
-              style: {
-                padding: '4px 12px',
-                fontSize: '11px',
-                fontWeight: 500,
-                borderRadius: '6px',
-                border: '1px solid var(--dsw-alias-border-l1, rgba(125,125,125,0.2))',
-                background: 'var(--dsw-alias-bg-layer-2, rgba(125,125,125,0.1))',
-                color: textPrimary,
-                cursor: 'pointer',
-                transition: 'all 140ms ease',
-              },
-            }, '⚡ 屏幕 HUD 预览'))),
-
-        // 2. Body: Left Sidebar + Right Content
-        h('div', { className: 'dsh-combo-body' },
-          // Left Sidebar
-          h('div', { className: 'dsh-combo-sidebar' },
-            SIDEBAR_ITEMS.map(item => h('button', {
-              key: item.id,
-              type: 'button',
-              className: `dsh-combo-nav-item ${activeTab === item.id ? 'active' : ''}`,
-              onClick: () => setActiveTab(item.id),
-            },
-              h('span', { style: { fontSize: '15px', lineHeight: 1 } }, item.icon),
-              h('span', null, item.label)))),
-
-          // Right Content Area
-          h('div', { className: 'dsh-combo-content' },
-            h(ComboMiniSimulator, {
-              config,
-              demoCombo,
-              demoTool,
-              setDemoCombo,
-              setDemoTool,
-              previewSound,
-              previewComboHud,
-            }),
-            renderSettingsPanes({
-              activeTab,
-              config,
-              save,
-              previewSound,
-              previewComboHud,
-              setDemoTool,
-              textPrimary,
-              textSecondary,
-              control,
-            }))),
-
-        // 3. Footer Bar
-        h('div', { className: 'dsh-combo-footer' },
-          h('div', { style: { flex: 1, minWidth: '180px' } },
-            notice === null ? null : h('div', {
-              role: 'status',
-              'data-dsh-combo-notice': notice.kind,
-              style: {
-                padding: '6px 12px',
-                borderRadius: '8px',
-                fontSize: '12px',
-                fontWeight: 500,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                background: notice.kind === 'ok' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
-                border: `1px solid ${notice.kind === 'ok' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
-                color: notice.kind === 'ok' ? '#10b981' : '#ef4444',
-              },
-            },
-              h('span', null, notice.kind === 'ok' ? '✓' : '⚠️'),
-              h('span', null, notice.text))),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-            h('button', {
-              type: 'button',
-              onClick: resetAll,
-              style: {
-                padding: '7px 12px',
-                fontSize: '12px',
-                fontWeight: 500,
-                borderRadius: '8px',
-                border: '1.5px dashed var(--dsw-alias-border-l2, rgba(125, 125, 125, 0.25))',
-                background: 'transparent',
-                color: textPrimary,
-                cursor: 'pointer',
-                transition: 'all 140ms ease',
-              },
-            }, '恢复默认设置'),
-            h('button', {
-              type: 'button',
-              onClick: () => {
-                setDemoCombo(c => c + 1)
-                if (config.sound) previewSound()
-              },
-              style: {
-                padding: '7px 14px',
-                fontSize: '12px',
-                fontWeight: 500,
-                borderRadius: '8px',
-                border: '1px solid var(--dsw-alias-border-l1, rgba(125, 125, 125, 0.2))',
-                background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-module-platform, rgba(125, 125, 125, 0.12)))',
-                color: textPrimary,
-                cursor: 'pointer',
-                transition: 'all 140ms ease',
-              },
-            }, `⚡ 试玩连击 (${demoCombo}×)`),
-            h('button', {
-              type: 'button',
-              'data-dsh-combo-setting': 'previewHud',
-              onClick: previewComboHud,
-              style: {
-                padding: '7px 16px',
-                fontSize: '12px',
-                fontWeight: 600,
-                borderRadius: '8px',
-                border: 'none',
-                background: 'var(--dsw-alias-brand-primary, #38bdf8)',
-                color: '#ffffff',
-                cursor: 'pointer',
-                boxShadow: '0 2px 8px rgba(37, 99, 235, 0.3)',
-                transition: 'all 140ms ease',
-              },
-            }, '🚀 预览 HUD 连击'))),
-      )
+    function useReducedMotion() {
+      const [reduced, setReduced] = useState(() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+      useEffect(() => {
+        const media = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+        if (!media) return undefined
+        const sync = () => setReduced(media.matches)
+        media.addEventListener('change', sync)
+        return () => media.removeEventListener('change', sync)
+      }, [])
+      return reduced
     }
 
     /**
@@ -4206,15 +3012,31 @@ const POP_TABS = [
         list.push('[data-dsh-combo-preset-select] option{background:var(--dsw-alias-bg-base,#202124);color:var(--dsw-alias-label-primary,#eee)}')
         list.push('[data-dsh-combo-pin]:hover{opacity:1!important}')
         list.push('[data-dsh-combo-pin]:focus-visible{opacity:1!important;outline:2px solid currentColor;outline-offset:3px}')
-        list.push('@media(max-width:480px){[data-dsh-combo-badge]{zoom:.8}}')
+        list.push('@media(max-width:480px){:is([data-dsh-combo],.dsh-combo-screen-sample) [data-dsh-combo-badge]{zoom:.8}}')
         list.push('@media (prefers-reduced-motion:reduce){[data-dsh-combo],[data-dsh-combo] *:not([data-dsh-combo-bar]){animation:none!important;transition:none!important}[data-dsh-combo-burst]{display:none!important}[data-dsh-combo-vignette]{animation:none!important;transition:none!important}}')
         return list.join('')
       }, [])
-      return h('style', { 'data-dsh-combo-style': '' }, frames)
+      return h('style', { 'data-dsh-combo-style': '' }, frames + CONFIG_PAGE_CSS)
     }
 
-    function ScreenVignette({ tier, enabled, streak }) {
-      if (!enabled || streak < 10) return null
+    function ScreenVignette({ tier, streak, motion }) {
+      if (streak < 10) return null
+      if (tier.id === 'rainbow' || tier.rainbow) {
+        return h('div', {
+          'data-dsh-combo-vignette': '',
+          'aria-hidden': 'true',
+          style: {
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 9999,
+            background: 'radial-gradient(ellipse 90% 82% at 50% 50%, rgba(0,0,0,0) 65%, rgba(255,0,128,0.06) 82%, rgba(0,229,255,0.12) 100%)',
+            boxShadow: 'inset 0 0 140px rgba(255,0,128,0.22), inset 0 0 40px rgba(0,229,255,0.28)',
+            animation: motion ? 'dshcombo-vignette-pulse 5s ease-in-out infinite, dshcombo-rainbow-hue 8s linear infinite' : 'none',
+            transition: 'background 600ms ease, box-shadow 600ms ease, opacity 600ms ease',
+          },
+        })
+      }
       const baseColor = tier.accent || '#10b981'
       let r = 16, g = 185, b = 129
       if (typeof baseColor === 'string' && baseColor.startsWith('#')) {
@@ -4251,36 +3073,14 @@ const POP_TABS = [
           zIndex: 9999,
           background: `radial-gradient(ellipse 90% 82% at 50% 50%, ${innerColor} 68%, ${midColor} 88%, ${edgeColor} 100%)`,
           boxShadow: `inset 0 0 140px ${outerBorder}, inset 0 0 40px ${midColor}`,
-          animation: 'dshcombo-vignette-pulse 5s ease-in-out infinite',
+          animation: motion ? 'dshcombo-vignette-pulse 5s ease-in-out infinite' : 'none',
           transition: 'background 600ms ease, box-shadow 600ms ease, opacity 600ms ease',
         },
       })
     }
 
     function ComboRoot(props) {
-      useEffect(() => {
-        ensureConfigStyles()
-      }, [])
-      const hostConfig = useConfig()
-      const [appearance, setAppearance] = useState(readAppearance)
-      useEffect(() => {
-        const sync = () => setAppearance(readAppearance())
-        overrideListeners.add(sync)
-        return () => overrideListeners.delete(sync)
-      }, [])
-      const config = { ...hostConfig, ...appearance }
-      const combo = useCombo(props.sessions, props.uiSession, config)
-      const tier = tierOf(combo.score || 0, config.colorTheme)
-      if (config.accentColor) {
-        tier.accent = config.accentColor
-        tier.halo = `rgba(${parseInt(config.accentColor.slice(1,3),16)},${parseInt(config.accentColor.slice(3,5),16)},${parseInt(config.accentColor.slice(5,7),16)},.45)`
-      }
-
-      return h(React.Fragment, null,
-        h(ComboStyles, null),
-        config.screenVignette && h(ScreenVignette, { tier, enabled: config.screenVignette, streak: combo.score || 0 }),
-        h(ComboHud, { sessions: props.sessions, uiSession: props.uiSession }),
-      )
+      return h(React.Fragment, null, h(ComboStyles), h(ComboHud, props))
     }
 
     return {
@@ -4298,16 +3098,22 @@ const POP_TABS = [
       apply(ctx) {
         const sessions = ctx.sessions
         const uiSession = ctx.uiSession
+        const openFullSettings = ctx.get?.('pluginNavigation')
+          ? () => ctx.get?.('pluginNavigation')?.openBundle(SETTINGS_NS)
+          : undefined
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
           id: 'dsh-combo',
           order: 50,
-        }, (props) => h(ComboRoot, { ...props, sessions, uiSession })))
+          locale: SETTINGS_NS,
+        }, (props) => h(ComboRoot, { ...props, sessions, uiSession, openFullSettings })))
 
         // Clean up audio engine and gesture listeners when plugin unloads.
         if (typeof ctx.effect === 'function') {
           ctx.effect(() => {
             return () => {
+              resetConfigCacheForTests()
+              lastSoundAt = -Infinity
               if (audioEngine !== null && typeof audioEngine.close === 'function') {
                 try { audioEngine.close().catch?.(() => {}) } catch {}
                 audioEngine = null
@@ -4327,34 +3133,53 @@ const POP_TABS = [
         ctx.inject(['configForms'], (settingsCtx) => {
           const form = settingsCtx.configForms.get(SETTINGS_NS)
           if (form && typeof form.subscribe === 'function') {
-            const syncFromForm = () => {
-              const snap = typeof form.getSnapshot === 'function' ? form.getSnapshot() : null
-              if (snap && snap.value && typeof snap.value === 'object' && Object.keys(snap.value).length > 0) {
-                configCache = {
-                  revision: typeof snap.revision === 'number' ? snap.revision : 0,
-                  value: { ...CONFIG_DEFAULTS, ...snap.value },
-                  inflight: null,
+            settingsCtx.effect(() => {
+              let lastValue
+              const sync = () => {
+                const snap = form.getSnapshot()
+                formLoading = snap.status === 'loading'
+                if (snap.status === 'ready' && snap.value) {
+                  formReady = true
+                  if (snap.value !== lastValue) {
+                    lastValue = snap.value
+                    publishConfig(snap.value)
+                  }
+                } else if (formReady || (!formLoading && configListeners.size > 0 && !fetchStarted)) {
+                  formReady = false
+                  lastValue = undefined
+                  fetchStarted = false
+                  configGeneration += 1
+                  readConfig()
                 }
-                for (const listener of configListeners) listener()
               }
-            }
-            syncFromForm()
-            settingsCtx.effect(() => form.subscribe(syncFromForm), `${SETTINGS_NS}: config form sync`)
+              sync()
+              const unsubscribe = form.subscribe(sync)
+              return () => {
+                unsubscribe()
+                formReady = false
+                formLoading = false
+                fetchStarted = false
+                configGeneration += 1
+                if (configListeners.size > 0) readConfig()
+              }
+            }, `${SETTINGS_NS}: config form sync`)
           }
           settingsCtx.effect(() => settingsCtx.configForms.whileServed([SETTINGS_NS], () => settingsCtx.slots.inject(SETTINGS_SLOT, () => settingsCtx.slots.register({
             name: SETTINGS_SLOT,
             key: SETTINGS_NS,
+            locale: SETTINGS_NS,
             inject: () => ({ form }),
           }, ComboSettingsPage))))
         })
 
         // Route visible UI text through the Client locale service.
         ctx.inject(['locale'], (localeCtx) => {
-          try {
-            localeCtx.locale.register('dsh-combo', 'zh', zhDict)
-            localeCtx.locale.register('dsh-combo', 'en', enDict)
-            globalTranslate = localeCtx.locale.bind('dsh-combo')
-          } catch {}
+          const dict = (base, index) => ({ ...base, ...Object.fromEntries(
+            Object.entries(SETTINGS_COPY).map(([key, pair]) => [key, pair[index]]),
+          ) })
+          localeCtx.effect(() => localeCtx.locale.register(SETTINGS_NS, {
+            zh: dict(zhDict, 0), en: dict(enDict, 1),
+          }), `${SETTINGS_NS}: dictionaries`)
         })
       },
     }

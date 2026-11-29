@@ -8,7 +8,7 @@
 2. The unit increments on completed `assistant/message` rounds and committed `tool/call` events and clears at `turn/start` or `turn/end`. It publishes `{ combo, tool, changedAt }` as the Client view.
 3. The Client plugin registers a component in `shell.overlay` through `ctx.slots.inject()`.
 4. `uiSession.adapter.current` is the root adapter's observable current binding. The binding's `key` identifies the Session; `sessions.binding(id).session.projections.faceOf('dshCombo')` returns the projection observable.
-5. The Client synchronizes row configuration directly from `configForms.get('dsh-combo')`, listening to changes with 0 HTTP roundtrips. In non-settings profiles, `/dsh-combo/config` serves as an HTTP fallback, recomputed on every request.
+5. The Client follows accepted values from `configForms.get('dsh-combo')`. If the profile does not expose the form, the authenticated `/dsh-combo/config` supplies the initial values.
 
 ## Configuration path
 
@@ -19,7 +19,7 @@ The Host half exports a Schemastery `Config` whose fields are all `.volatile()` 
 
 `@deepseek-ai/cordis` and `@deepseek-ai/schemastery` are declared under `peerDependencies` deliberately: DSH's profile resolution reads peer names to route that import to the installation's copy, preventing Cordis dual-instance conflicts while keeping pnpm from fetching duplicate binaries. The package manifest declares `engines.dsh` for runtime compatibility preflight checks.
 
-The Client half registers the configuration page into `plugins.bundle.config` only while the Host serves the namespace (`ctx.configForms.whileServed`), and injects `configForms` softly so a profile without the settings plugin still runs the HUD. Writes go through `form.mutate([{ op: 'set', path: [key], value }], revision)`: a refusal returns `false`, and a revision that moved identifies a conflict rather than a rejected value. After a save the page drops that key's local quick-tune override and calls `refreshConfig()`, so the HUD repaints from the live route.
+The Client half registers the configuration page into `plugins.bundle.config` only while the Host serves the namespace (`ctx.configForms.whileServed`), and injects `configForms` softly so a profile without the settings plugin still runs the HUD. The page stages edits and sends one revision-fenced `form.mutate(ops, revision)` on Save. A refused write retains the draft. A successful write clears the saved fields' browser overrides and the HUD follows the shared form. Reset unsets the profile overrides.
 
 The package declares required Client package relationships in `package.json` under `dsh.client.inject` (`dsh-client-ui-slots`, `dsh-api-session-controller`, `dsh-client-ui-session`, `dsh-client-ui-settings`, `dsh-client-locale`), which guides DSH module DAG resolution. Client UI texts are dynamically localized through `ctx.locale.bind('dsh-combo')` backed by `locale/en.json` and `locale/zh.json`.
 
@@ -43,4 +43,4 @@ For an integration smoke check, install this checkout into a disposable or devel
 
 The public DSH contract references are linked from the main README. DSH is in developer preview; if an upstream contract changes, update the implementation, fixture, and these notes together.
 
-Projection state version 3 rebuilds earlier checkpoints with thinking included. The last counted turn/step deduplicates model settlements; interrupted messages, non-append surface operations and assistant attempts are ignored. Client-side streaming token tracking (`assistant/live-chunk`) provides paced 40 ms increments with mode switching (`hybrid`, `tokens`, `tools`). Five visual presets (`particles`, `fireworks`, `slash`, `aura`, `glitch`) carry their keyframes directly inside `ComboStyles`. Six synthesized audio themes provide percussive or melodic accompaniment with automatic node disconnection upon completion and a 35 ms burst guard. Config revision 6 delivers live profile synchronization.
+Projection state version 4 rebuilds earlier checkpoints with normalized tool exclusions. The last counted turn/step deduplicates model settlements; interrupted messages, non-append surface operations and assistant attempts are ignored. Client-side streaming token tracking (`assistant/live-chunk`) provides paced 40 ms increments with mode switching (`hybrid`, `tokens`, `tools`). Five visual presets (`particles`, `fireworks`, `slash`, `aura`, `glitch`) carry their keyframes directly inside `ComboStyles`. Six synthesized audio themes provide percussive or melodic accompaniment with automatic node disconnection upon completion and a 35 ms burst guard. The configuration form uses DSH revision fencing for live profile synchronization.

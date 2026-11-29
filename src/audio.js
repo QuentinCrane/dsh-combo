@@ -9,6 +9,7 @@ export const TIER_PITCHES = Object.freeze({
   warm: 392,      // G4
   hot: 440,       // A4
   blaze: 523.25,  // C5
+  rainbow: 659.25, // E5
 })
 
 export const PENTATONIC_FREQUENCIES = Object.freeze([
@@ -44,6 +45,6 @@ export function melodicPitchForStreak(streak) {
  * Return click transient frequency for keyboard switch theme.
  */
 export function keyboardClickFrequency(tier) {
-  const boost = tier === 'blaze' ? 600 : tier === 'hot' ? 400 : tier === 'warm' ? 200 : 0
+  const boost = tier === 'rainbow' ? 800 : tier === 'blaze' ? 600 : tier === 'hot' ? 400 : tier === 'warm' ? 200 : 0
   return 3400 + boost
 }

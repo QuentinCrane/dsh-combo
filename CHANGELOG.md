@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Reorganized the configuration into scoring, HUD appearance, effects, and sound. The simulator previews draft settings, and Save applies the draft to the current profile in one write.
+- Browser quick tune now opens on demand and stays available when a streak ends. Saving a field replaces its browser override. Reset restores the profile's inherited values after confirmation through Save.
+- Use a single active Session event subscription for the HUD and screen glow. Pace short stream updates together, release child streams at turn boundaries, and handle disabled feedback and reduced motion.
+- Protect the configuration fallback with the Harness connection policy and declare compatibility with supported DeepSeek Harness prerelease runtimes.
+
 ## 0.8.0 — 2026-10-30
 
 - **Subagent & Multi-Agent Combo Integration**:
