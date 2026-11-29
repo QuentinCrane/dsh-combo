@@ -165,7 +165,7 @@ const originalStorage = globalThis.localStorage
 /** Mount the bundle against one session whose combo value the test drives. */
 function mountCombo(options = {}) {
   const config = { ...DEFAULT_CONFIG, ...(options.config ?? {}) }
-  const initialSessionId = options.sessionId ?? 'session-1'
+  const initialSessionId = Object.hasOwn(options, 'sessionId') ? options.sessionId : 'session-1'
 
   // One projection face per session, exactly as the Session Controller keeps it.
   const faces = new Map()
@@ -368,6 +368,16 @@ function clickPin(mounted) {
 test('nothing renders while the combo is zero', () => {
   const { mounted } = mountCombo({ combo: { combo: 0, tool: '' } })
   assert.equal(hud(mounted), undefined)
+})
+
+test('the HUD can start on the welcome screen and follow the first selected session', async () => {
+  const { mounted, current, faceOf } = mountCombo({ sessionId: undefined })
+  await settle()
+  assert.equal(hud(mounted), undefined)
+  current.activate('first')
+  faceOf('first').set({ combo: 3, tool: 'read' })
+  mounted.update()
+  assert.equal(hud(mounted)?.attributes['data-dsh-combo-score'], '3')
 })
 
 // The two declarations below are different things, and confusing them leaves the

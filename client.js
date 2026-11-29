@@ -1343,7 +1343,7 @@ window.__ModuleLoader__.load({
         }
       }
       const stale = staleView.current
-      const suppressView = stale?.sessionId === sessionId && stale.combo === view.combo && stale.changedAt === view.changedAt
+      const suppressView = stale !== null && stale.sessionId === sessionId && stale.combo === view.combo && stale.changedAt === view.changedAt
       if (stale && !suppressView) staleView.current = null
       const effectiveViewCombo = (suppressView ? 0 : view.combo) + childProjectionsCombo
 
