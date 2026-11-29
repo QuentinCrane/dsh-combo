@@ -12,9 +12,20 @@
 
 A lightweight DeepSeek Harness (DSH) plugin providing PowerMode-style combo feedback for streaming text and tool calls in DSH Web and DSH Desktop. Features real-time token combos, 5 dynamic visual presets, 5 color themes, 6 synthesized Web Audio styles, and a live HUD simulator.
 
+## Runtime screenshot
+
+This sample conversation is streaming a reply in DSH Web. The HUD in the upper right has reached **38×**. The +1 indicator and particle burst mark the latest text arriving.
+
+![A streaming reply in dark-mode DSH with a 38× combo, progress bar and particle burst in the upper right](./docs/runtime-hud.webp)
+
+<details>
+<summary>Watch the combo countdown animation</summary>
+
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/QuentinCrane/dsh-combo@main/docs/combo-countdown.gif" alt="Combo Demo" width="520" />
 </p>
+
+</details>
 
 ## ✨ Features
 
@@ -47,6 +58,10 @@ dsh plugin --profile <profile> add link:/absolute/path/to/dsh-combo
 ```
 
 ## ⚙️ Configuration
+
+Select a palette under **HUD appearance** and try it in the simulator. Here, a simulated `edit` takes the Frost preview from **100×** to **101×**.
+
+![The HUD appearance settings alongside a live simulator showing a 101× edit combo in the Frost palette](./docs/runtime-settings.webp)
 
 `dsh-combo` is designed to be configured effortlessly without manual file editing:
 

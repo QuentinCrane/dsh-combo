@@ -12,9 +12,20 @@
 
 dsh-combo 是 DeepSeek Harness（DSH）的轻量级连击反馈插件，为 DSH Web 界面和 DSH Desktop 桌面端带来 PowerMode 风格的打字暴击与工具调用连击体验。支持实时 Token 连击、5 大视觉动效预设、5 款调色板主题、6 种 Web Audio 合成音色以及内置交互模拟器。
 
+## 运行截图
+
+DSH Web 中的示例会话正在接收流式回复。右上角的 HUD 已累积到 **38×**，计数上方的 `+1 输出` 和粒子效果对应刚收到的文本。
+
+![深色 DSH 对话正在输出回复，右上角显示 38× 连击、进度条和粒子效果](./docs/runtime-hud.webp)
+
+<details>
+<summary>观看连击倒计时动图</summary>
+
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/QuentinCrane/dsh-combo@main/docs/combo-countdown.gif" alt="Combo Demo" width="520" />
 </p>
+
+</details>
 
 ## ✨ 功能亮点
 
@@ -47,6 +58,10 @@ dsh plugin --profile <profile> add link:/absolute/path/to/dsh-combo
 ```
 
 ## ⚙️ 配置方式
+
+在「HUD 外观」中选择配色后，可以直接试打。下图选择了「寒霜冰魄」，模拟一次 `edit` 后，右侧预览从 **100×** 增至 **101×**。
+
+![HUD 外观设置和实时模拟器，寒霜冰魄配色下的 edit 连击显示为 101×](./docs/runtime-settings.webp)
 
 无需手动编辑配置文件，插件提供了完善的可视化配置体验：
 
