@@ -1,5 +1,7 @@
 # dsh-combo
 
+![DSH Combo, with a yellow multiplier, orange speed trails and a segmented energy meter](./docs/combo-banner.webp)
+
 [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/quentincrane/dsh-combo)
 [![npm version](https://img.shields.io/npm/v/dsh-combo.svg?style=flat&color=38bdf8)](https://www.npmjs.com/package/dsh-combo)
 [![CI](https://github.com/QuentinCrane/dsh-combo/actions/workflows/ci.yml/badge.svg)](https://github.com/QuentinCrane/dsh-combo/actions/workflows/ci.yml)
